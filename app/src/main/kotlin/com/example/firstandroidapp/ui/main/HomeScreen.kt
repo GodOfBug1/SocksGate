@@ -15,7 +15,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -24,6 +27,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +74,16 @@ fun HomeScreen(
   isCheckingConnection: Boolean,
   onLoadConfigClick: () -> Unit,
   onSelectProfile: (String) -> Unit,
+  onReadRawConfig: (OvpnProfile) -> String?,
+  onEditConfig: (
+    profileId: String,
+    newName: String,
+    newHost: String,
+    portText: String,
+    newProtocol: String,
+    newCipher: String,
+    rawOverride: String?,
+  ) -> String?,
   onEditCredentials: (OvpnProfile) -> Unit,
   onDeleteProfile: (String) -> Unit,
   onToggleVpnMode: (Boolean) -> Unit,
@@ -79,6 +94,8 @@ fun HomeScreen(
   onDismissCredentials: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  var profileToDelete by remember { mutableStateOf<OvpnProfile?>(null) }
+  var profileToEdit by remember { mutableStateOf<OvpnProfile?>(null) }
   Column(
     modifier = modifier
       .fillMaxSize()
@@ -162,12 +179,56 @@ fun HomeScreen(
             isEngineBusy = engineStatus.state == EngineState.CONNECTED ||
               engineStatus.state == EngineState.CONNECTING,
             onSelect = { onSelectProfile(profile.id) },
+            onEditConfig = { profileToEdit = profile },
             onEditCredentials = { onEditCredentials(profile) },
-            onDelete = { onDeleteProfile(profile.id) },
+            onDelete = { profileToDelete = profile },
           )
         }
       }
     }
+  }
+
+  if (profileToDelete != null) {
+    val target = profileToDelete!!
+    AlertDialog(
+      onDismissRequest = { profileToDelete = null },
+      title = { Text("Delete Config") },
+      text = {
+        Text("Are you sure you want to delete \"${target.name}\"?")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onDeleteProfile(target.id)
+            profileToDelete = null
+          },
+          colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+        ) {
+          Text("Delete")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { profileToDelete = null }) {
+          Text("Cancel")
+        }
+      },
+    )
+  }
+
+  if (profileToEdit != null) {
+    val target = profileToEdit!!
+    EditConfigDialog(
+      profile = target,
+      initialRawConfig = remember(target.id) { onReadRawConfig(target).orEmpty() },
+      onSave = { name, host, portText, proto, cipher, rawOverride ->
+        val err = onEditConfig(target.id, name, host, portText, proto, cipher, rawOverride)
+        if (err == null) {
+          profileToEdit = null
+        }
+        err
+      },
+      onDismiss = { profileToEdit = null },
+    )
   }
 
   if (pendingPrompt != null) {
@@ -199,18 +260,15 @@ private fun EngineControlCard(
     engineStatus.state == EngineState.DISCONNECTING
 
   val statusLabel = when (engineStatus.state) {
-    EngineState.DISCONNECTED -> "Disconnected"
-    EngineState.CONNECTING -> "Connecting..."
     EngineState.CONNECTED -> "Connected"
-    EngineState.DISCONNECTING -> "Disconnecting..."
-    EngineState.ERROR -> "Error"
+    EngineState.CONNECTING, EngineState.DISCONNECTING -> "Connecting"
+    EngineState.DISCONNECTED, EngineState.ERROR -> "Disconnected"
   }
 
   val statusColor = when (engineStatus.state) {
     EngineState.CONNECTED -> MaterialTheme.colorScheme.primary
     EngineState.CONNECTING, EngineState.DISCONNECTING -> MaterialTheme.colorScheme.tertiary
-    EngineState.ERROR -> MaterialTheme.colorScheme.error
-    EngineState.DISCONNECTED -> MaterialTheme.colorScheme.outline
+    EngineState.DISCONNECTED, EngineState.ERROR -> MaterialTheme.colorScheme.outline
   }
 
   val displayEndpoint = if (isRunning) {
@@ -231,35 +289,46 @@ private fun EngineControlCard(
         .padding(16.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      Row(
+      Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(6.dp),
       ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "OpenVPN + SOCKS5 Engine",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          Surface(
+            color = statusColor.copy(alpha = 0.15f),
+            shape = RoundedCornerShape(50),
+          ) {
+            Text(
+              text = statusLabel,
+              color = statusColor,
+              style = MaterialTheme.typography.labelMedium,
+              fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            )
+          }
+          val statusDetail = when (engineStatus.state) {
+            EngineState.CONNECTING, EngineState.DISCONNECTING ->
+              engineStatus.stageLabel ?: "Connecting..."
+            EngineState.CONNECTED ->
+              engineStatus.stageLabel ?: (selectedProfile?.name ?: "Connected")
+            EngineState.DISCONNECTED, EngineState.ERROR ->
+              selectedProfile?.name ?: "No profile selected"
+          }
           Text(
-            text = "OpenVPN + SOCKS5 Engine",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
-          )
-          Text(
-            text = engineStatus.stageLabel ?: (selectedProfile?.name ?: "No profile selected"),
+            text = statusDetail,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-          )
-        }
-        Surface(
-          color = statusColor.copy(alpha = 0.15f),
-          shape = RoundedCornerShape(50),
-        ) {
-          Text(
-            text = statusLabel,
-            color = statusColor,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            modifier = Modifier.weight(1f),
           )
         }
       }
@@ -401,9 +470,9 @@ private fun EngineControlCard(
               strokeWidth = 2.dp,
             )
             Spacer(Modifier.width(8.dp))
-            Text("Checking ${proxySettings.checkUrl}...")
+            Text("Checking...")
           } else {
-            Text("Check Connection (${proxySettings.checkUrl})")
+            Text("Check Connection")
           }
         }
 
@@ -430,6 +499,7 @@ private fun ProfileCard(
   isSelected: Boolean,
   isEngineBusy: Boolean,
   onSelect: () -> Unit,
+  onEditConfig: () -> Unit,
   onEditCredentials: () -> Unit,
   onDelete: () -> Unit,
 ) {
@@ -489,6 +559,12 @@ private fun ProfileCard(
           },
         )
       }
+      IconButton(onClick = onEditConfig, enabled = !isEngineBusy) {
+        Icon(
+          painter = painterResource(R.drawable.ic_edit),
+          contentDescription = "Edit config",
+        )
+      }
       IconButton(onClick = onEditCredentials) {
         Icon(
           painter = painterResource(R.drawable.ic_key),
@@ -504,6 +580,152 @@ private fun ProfileCard(
       }
     }
   }
+}
+
+@Composable
+private fun EditConfigDialog(
+  profile: OvpnProfile,
+  initialRawConfig: String,
+  onSave: (
+    name: String,
+    host: String,
+    portText: String,
+    protocol: String,
+    cipher: String,
+    rawOverride: String?,
+  ) -> String?,
+  onDismiss: () -> Unit,
+) {
+  var name by remember(profile.id) { mutableStateOf(profile.name) }
+  var host by remember(profile.id) { mutableStateOf(profile.remoteHost) }
+  var portText by remember(profile.id) { mutableStateOf(profile.remotePort.toString()) }
+  var protocol by remember(profile.id) { mutableStateOf(profile.protocol) }
+  var cipher by remember(profile.id) { mutableStateOf(profile.cipher) }
+  var editRawMode by remember(profile.id) { mutableStateOf(false) }
+  var rawText by remember(profile.id) { mutableStateOf(initialRawConfig) }
+  var errorText by remember { mutableStateOf<String?>(null) }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("Edit OpenVPN Config") },
+    text = {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        OutlinedTextField(
+          value = name,
+          onValueChange = {
+            name = it
+            errorText = null
+          },
+          label = { Text("Profile Name") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Text("Edit raw .ovpn text", style = MaterialTheme.typography.bodySmall)
+          Switch(
+            checked = editRawMode,
+            onCheckedChange = {
+              editRawMode = it
+              errorText = null
+            },
+          )
+        }
+        if (!editRawMode) {
+          OutlinedTextField(
+            value = host,
+            onValueChange = {
+              host = it
+              errorText = null
+            },
+            label = { Text("Remote Host / IP") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+          OutlinedTextField(
+            value = portText,
+            onValueChange = { input ->
+              if (input.all { it.isDigit() } && input.length <= 5) {
+                portText = input
+                errorText = null
+              }
+            },
+            label = { Text("Remote Port") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+          )
+          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(
+              selected = protocol.equals("udp", ignoreCase = true),
+              onClick = { protocol = "udp" },
+              label = { Text("UDP") },
+            )
+            FilterChip(
+              selected = protocol.equals("tcp", ignoreCase = true),
+              onClick = { protocol = "tcp" },
+              label = { Text("TCP") },
+            )
+          }
+          OutlinedTextField(
+            value = cipher,
+            onValueChange = { cipher = it },
+            label = { Text("Cipher") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        } else {
+          OutlinedTextField(
+            value = rawText,
+            onValueChange = {
+              rawText = it
+              errorText = null
+            },
+            label = { Text("Raw .ovpn Config") },
+            minLines = 6,
+            maxLines = 12,
+            modifier = Modifier.fillMaxWidth(),
+          )
+        }
+        if (errorText != null) {
+          Text(
+            text = errorText!!,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.error,
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(
+        onClick = {
+          errorText = onSave(
+            name,
+            host,
+            portText,
+            protocol,
+            cipher,
+            if (editRawMode) rawText else null,
+          )
+        },
+      ) {
+        Text("Save")
+      }
+    },
+    dismissButton = {
+      TextButton(onClick = onDismiss) {
+        Text("Cancel")
+      }
+    },
+  )
 }
 
 @Composable

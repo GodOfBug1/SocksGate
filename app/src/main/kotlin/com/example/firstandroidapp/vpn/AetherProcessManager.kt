@@ -23,6 +23,7 @@ class AetherProcessManager(private val context: Context) {
     upstreamSocksPort: Int?,
     bindAddress: String,
     bindPort: Int,
+    onStageUpdate: (String) -> Unit = {},
     onReady: () -> Unit,
     onExited: (String?) -> Unit,
   ) {
@@ -64,12 +65,32 @@ class AetherProcessManager(private val context: Context) {
     }
     process = proc
 
+    val aetherServingLogSeen = AtomicBoolean(false)
+
     val outThread = Thread {
       try {
         proc.inputStream.bufferedReader().useLines { lines ->
           lines.forEach { line ->
             if (line.isNotBlank()) {
               LogStore.i(TAG, line)
+              val lower = line.lowercase()
+              when {
+                lower.contains("socks5 server listening on") || lower.contains("exposing socks5") -> {
+                  aetherServingLogSeen.set(true)
+                }
+                lower.contains("validating") || lower.contains("data-plane") -> {
+                  onStageUpdate("Aether: validating WARP tunnel...")
+                }
+                lower.contains("scan") || lower.contains("probing") || lower.contains("candidate") -> {
+                  onStageUpdate("Aether: scanning endpoints...")
+                }
+                lower.contains("register") || lower.contains("provisioning") -> {
+                  onStageUpdate("Aether: registering WARP device...")
+                }
+                lower.contains("masque") || lower.contains("connecting") -> {
+                  onStageUpdate("Aether: connecting MASQUE...")
+                }
+              }
             }
           }
         }
@@ -86,22 +107,16 @@ class AetherProcessManager(private val context: Context) {
     val pollHost = if (bindAddress == "0.0.0.0" || bindAddress == "::") "127.0.0.1" else bindAddress
     val monThread = Thread {
       var readySignaled = false
-      val deadline = System.currentTimeMillis() + 75_000L
+      val deadline = System.currentTimeMillis() + 90_000L
       while (running.get() && proc.isAlive) {
         if (!readySignaled) {
-          val listening = runCatching {
-            Socket().use { s ->
-              s.connect(InetSocketAddress(pollHost, bindPort), 300)
-              true
-            }
-          }.getOrDefault(false)
-
+          val listening = aetherServingLogSeen.get() && verifySocks5Handshake(pollHost, bindPort)
           if (listening) {
             readySignaled = true
-            LogStore.i(TAG, "Aether SOCKS5 proxy listening on $bindAddress:$bindPort")
+            LogStore.i(TAG, "Aether SOCKS5 proxy verified on $bindAddress:$bindPort")
             onReady()
           } else if (System.currentTimeMillis() > deadline) {
-            LogStore.e(TAG, "Timed out waiting for Aether SOCKS5 proxy to listen on $bindAddress:$bindPort")
+            LogStore.e(TAG, "Timed out waiting for Aether SOCKS5 proxy to become ready on $bindAddress:$bindPort")
             stop()
             onExited("Timed out waiting for Aether core startup")
             return@Thread
@@ -132,6 +147,20 @@ class AetherProcessManager(private val context: Context) {
     monitorThread = monThread
     monThread.start()
   }
+
+  private fun verifySocks5Handshake(host: String, port: Int): Boolean = runCatching {
+    Socket().use { s ->
+      s.connect(InetSocketAddress(host, port), 1_500)
+      s.soTimeout = 1_500
+      val out = s.getOutputStream()
+      out.write(byteArrayOf(0x05, 0x01, 0x00))
+      out.flush()
+      val inp = s.getInputStream()
+      val b1 = inp.read()
+      val b2 = inp.read()
+      b1 == 0x05 && b2 == 0x00
+    }
+  }.getOrDefault(false)
 
   fun registerMasqueIdentity(
     settings: AetherSettings,

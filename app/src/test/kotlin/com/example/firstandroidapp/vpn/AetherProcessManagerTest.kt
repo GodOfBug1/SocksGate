@@ -2,10 +2,18 @@ package com.example.firstandroidapp.vpn
 
 import com.example.firstandroidapp.data.AetherSettings
 import java.io.File
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AetherProcessManagerTest {
+  @Test
+  fun defaultAetherSettingsUseTurboAndCheckHostSni() {
+    val defaults = AetherSettings()
+    assertEquals("turbo", defaults.scanMode)
+    assertEquals("check-host.net", defaults.masqueSni)
+  }
+
   @Test
   fun buildsExpectedChainedMasqueArgs() {
     val settings = AetherSettings(

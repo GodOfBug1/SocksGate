@@ -214,7 +214,7 @@ fun MainNavigation(
           )
         }
         HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
-        AppDestination.entries.forEach { destination ->
+        listOf(AppDestination.HOME, AppDestination.AETHER, AppDestination.SETTINGS).forEach { destination ->
           NavigationDrawerItem(
             label = { Text(destination.title) },
             icon = {
@@ -231,6 +231,24 @@ fun MainNavigation(
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
           )
         }
+        Spacer(Modifier.weight(1f))
+        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        NavigationDrawerItem(
+          label = { Text(AppDestination.LOGS.title) },
+          icon = {
+            Icon(
+              painter = painterResource(AppDestination.LOGS.iconRes),
+              contentDescription = AppDestination.LOGS.title,
+            )
+          },
+          selected = currentDestination == AppDestination.LOGS,
+          onClick = {
+            currentDestination = AppDestination.LOGS
+            scope.launch { drawerState.close() }
+          },
+          modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+        )
+        Spacer(Modifier.height(12.dp))
       }
     },
   ) {
@@ -290,6 +308,8 @@ fun MainNavigation(
             isCheckingConnection = isCheckingConnection,
             onLoadConfigClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
             onSelectProfile = viewModel::selectProfile,
+            onReadRawConfig = viewModel::readRawConfig,
+            onEditConfig = viewModel::editProfileConfig,
             onEditCredentials = { profile -> viewModel.openCredentialsEditor(profile) },
             onDeleteProfile = viewModel::deleteProfile,
             onToggleVpnMode = viewModel::setVpnMode,
