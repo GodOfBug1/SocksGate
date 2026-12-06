@@ -310,6 +310,10 @@ class IcsOpenVpnEngine(
             }
             sendMgmtCommand("needok '$needed' ok\n")
           }
+          "PERSIST_TUN_ACTION" -> {
+            val action = if (fdLocal != null) "NOACTION" else "OPEN_BEFORE_CLOSE"
+            sendMgmtCommand("needok 'PERSIST_TUN_ACTION' $action\n")
+          }
           "OPENTUN" -> {
             if (!openUserspaceTunAndSendFd()) {
               sendMgmtCommand("needok 'OPENTUN' cancel\n")
