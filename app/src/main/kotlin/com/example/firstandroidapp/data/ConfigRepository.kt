@@ -1,0 +1,284 @@
+package com.example.firstandroidapp.data
+
+import android.content.Context
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+class ConfigRepository(context: Context) {
+  private val appContext = context.applicationContext
+  private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+  private val ovpnDir = File(appContext.filesDir, "ovpn").apply { mkdirs() }
+
+  private val sessionCredentials = ConcurrentHashMap<String, Pair<String, String>>()
+
+  private val _profiles = MutableStateFlow(loadProfiles())
+  val profiles: StateFlow<List<OvpnProfile>> = _profiles.asStateFlow()
+
+  private val _selectedProfileId = MutableStateFlow(
+    prefs.getString(KEY_SELECTED_PROFILE_ID, null)
+      ?: _profiles.value.firstOrNull()?.id
+  )
+  val selectedProfileId: StateFlow<String?> = _selectedProfileId.asStateFlow()
+
+  private val _proxySettings = MutableStateFlow(loadProxySettings())
+  val proxySettings: StateFlow<ProxySettings> = _proxySettings.asStateFlow()
+
+  private val _aetherSettings = MutableStateFlow(loadAetherSettings())
+  val aetherSettings: StateFlow<AetherSettings> = _aetherSettings.asStateFlow()
+
+  fun importConfig(displayName: String, rawContent: String): Result<OvpnProfile> {
+    val parsed = OvpnParser.parse(rawContent).getOrElse { return Result.failure(it) }
+    val id = UUID.randomUUID().toString()
+    val fileName = "$id.ovpn"
+    File(ovpnDir, fileName).writeText(rawContent)
+
+    val cleanName = displayName.trim().ifEmpty { "${parsed.remoteHost}.ovpn" }
+    val profile = OvpnProfile(
+      id = id,
+      name = cleanName,
+      remoteHost = parsed.remoteHost,
+      remotePort = parsed.remotePort,
+      protocol = parsed.protocol,
+      cipher = parsed.cipher,
+      requiresAuth = parsed.requiresAuth,
+      hasTlsAuth = parsed.tlsAuthKey != null,
+      hasTlsCrypt = parsed.tlsCryptKey != null,
+      configFileName = fileName,
+    )
+
+    val updated = listOf(profile) + _profiles.value
+    _profiles.value = updated
+    saveProfiles(updated)
+    selectProfile(profile.id)
+    return Result.success(profile)
+  }
+
+  fun updateCredentials(
+    profileId: String,
+    username: String,
+    password: String,
+    saveForNext: Boolean,
+  ) {
+    if (username.isNotBlank() || password.isNotBlank()) {
+      sessionCredentials[profileId] = username to password
+    } else {
+      sessionCredentials.remove(profileId)
+    }
+
+    val updated = _profiles.value.map { profile ->
+      if (profile.id == profileId) {
+        if (saveForNext) {
+          profile.copy(
+            savedUsername = username,
+            savedPassword = password,
+            saveCredentials = true,
+          )
+        } else {
+          profile.copy(
+            savedUsername = "",
+            savedPassword = "",
+            saveCredentials = false,
+          )
+        }
+      } else {
+        profile
+      }
+    }
+    _profiles.value = updated
+    saveProfiles(updated)
+  }
+
+  fun getCredentialsForConnection(profileId: String): Pair<String, String>? {
+    sessionCredentials[profileId]?.let { return it }
+    val profile = _profiles.value.firstOrNull { it.id == profileId } ?: return null
+    if (profile.saveCredentials && (profile.savedUsername.isNotEmpty() || profile.savedPassword.isNotEmpty())) {
+      return profile.savedUsername to profile.savedPassword
+    }
+    return null
+  }
+
+  fun readRawConfig(profile: OvpnProfile): String? {
+    val file = File(ovpnDir, profile.configFileName)
+    return if (file.exists()) file.readText() else null
+  }
+
+  fun selectProfile(profileId: String?) {
+    _selectedProfileId.value = profileId
+    prefs.edit().putString(KEY_SELECTED_PROFILE_ID, profileId).apply()
+  }
+
+  fun deleteProfile(profileId: String) {
+    val target = _profiles.value.firstOrNull { it.id == profileId }
+    if (target != null) {
+      File(ovpnDir, target.configFileName).delete()
+    }
+    sessionCredentials.remove(profileId)
+    val updated = _profiles.value.filterNot { it.id == profileId }
+    _profiles.value = updated
+    saveProfiles(updated)
+    if (_selectedProfileId.value == profileId) {
+      selectProfile(updated.firstOrNull()?.id)
+    }
+  }
+
+  fun updateProxySettings(address: String, port: Int, checkUrl: String = _proxySettings.value.checkUrl) {
+    val settings = _proxySettings.value.copy(
+      listenAddress = address.trim(),
+      listenPort = port,
+      checkUrl = checkUrl.trim().ifEmpty { DEFAULT_CHECK_URL },
+    )
+    _proxySettings.value = settings
+    prefs.edit()
+      .putString(KEY_LISTEN_ADDRESS, settings.listenAddress)
+      .putInt(KEY_LISTEN_PORT, settings.listenPort)
+      .putString(KEY_CHECK_URL, settings.checkUrl)
+      .apply()
+  }
+
+  fun setVpnMode(enabled: Boolean) {
+    val settings = _proxySettings.value.copy(vpnMode = enabled)
+    _proxySettings.value = settings
+    prefs.edit().putBoolean(KEY_VPN_MODE, enabled).apply()
+  }
+
+  fun updateAetherSettings(settings: AetherSettings) {
+    _aetherSettings.value = settings
+    saveAetherSettings(settings)
+  }
+
+  fun setAetherEnabled(enabled: Boolean) {
+    val updated = _aetherSettings.value.copy(enabled = enabled)
+    _aetherSettings.value = updated
+    saveAetherSettings(updated)
+  }
+
+  private fun loadProfiles(): List<OvpnProfile> {
+    val raw = prefs.getString(KEY_PROFILES_JSON, null) ?: return emptyList()
+    return runCatching {
+      val arr = JSONArray(raw)
+      buildList {
+        for (i in 0 until arr.length()) {
+          val obj = arr.getJSONObject(i)
+          add(
+            OvpnProfile(
+              id = obj.getString("id"),
+              name = obj.getString("name"),
+              remoteHost = obj.getString("remoteHost"),
+              remotePort = obj.getInt("remotePort"),
+              protocol = obj.getString("protocol"),
+              cipher = obj.optString("cipher", "AES-256-GCM"),
+              requiresAuth = obj.optBoolean("requiresAuth", false),
+              hasTlsAuth = obj.optBoolean("hasTlsAuth", false),
+              hasTlsCrypt = obj.optBoolean("hasTlsCrypt", false),
+              configFileName = obj.getString("configFileName"),
+              savedUsername = obj.optString("savedUsername", ""),
+              savedPassword = obj.optString("savedPassword", ""),
+              saveCredentials = obj.optBoolean("saveCredentials", false),
+              importedAt = obj.optLong("importedAt", 0L),
+            )
+          )
+        }
+      }
+    }.getOrDefault(emptyList())
+  }
+
+  private fun saveProfiles(list: List<OvpnProfile>) {
+    val arr = JSONArray()
+    for (p in list) {
+      val obj = JSONObject()
+        .put("id", p.id)
+        .put("name", p.name)
+        .put("remoteHost", p.remoteHost)
+        .put("remotePort", p.remotePort)
+        .put("protocol", p.protocol)
+        .put("cipher", p.cipher)
+        .put("requiresAuth", p.requiresAuth)
+        .put("hasTlsAuth", p.hasTlsAuth)
+        .put("hasTlsCrypt", p.hasTlsCrypt)
+        .put("configFileName", p.configFileName)
+        .put("savedUsername", p.savedUsername)
+        .put("savedPassword", p.savedPassword)
+        .put("saveCredentials", p.saveCredentials)
+        .put("importedAt", p.importedAt)
+      arr.put(obj)
+    }
+    prefs.edit().putString(KEY_PROFILES_JSON, arr.toString()).apply()
+  }
+
+  private fun loadProxySettings(): ProxySettings {
+    val addr = prefs.getString(KEY_LISTEN_ADDRESS, "127.0.0.1") ?: "127.0.0.1"
+    val port = prefs.getInt(KEY_LISTEN_PORT, 1080)
+    val checkUrl = prefs.getString(KEY_CHECK_URL, DEFAULT_CHECK_URL) ?: DEFAULT_CHECK_URL
+    val vpnMode = prefs.getBoolean(KEY_VPN_MODE, false)
+    return ProxySettings(
+      listenAddress = addr,
+      listenPort = port,
+      checkUrl = checkUrl,
+      vpnMode = vpnMode,
+    )
+  }
+
+  private fun loadAetherSettings(): AetherSettings {
+    val raw = prefs.getString(KEY_AETHER_JSON, null) ?: return AetherSettings()
+    return runCatching {
+      val obj = JSONObject(raw)
+      AetherSettings(
+        enabled = obj.optBoolean("enabled", false),
+        protocol = obj.optString("protocol", "masque"),
+        useHttp2 = obj.optBoolean("useHttp2", true),
+        scanMode = obj.optString("scanMode", "balanced"),
+        noizeProfile = obj.optString("noizeProfile", "balanced"),
+        peerEndpoint = obj.optString("peerEndpoint", ""),
+        masqueSni = obj.optString("masqueSni", "www.cloudflare.com"),
+        fragment = obj.optBoolean("fragment", false),
+        echMode = obj.optString("echMode", ""),
+        dnsServers = obj.optString("dnsServers", ""),
+        apiAddress = obj.optString("apiAddress", ""),
+        apiHost = obj.optString("apiHost", ""),
+        quickReconnect = obj.optBoolean("quickReconnect", true),
+        warpPublicKey = obj.optString("warpPublicKey", ""),
+        warpPrivateKey = obj.optString("warpPrivateKey", ""),
+        deviceId = obj.optString("deviceId", ""),
+      )
+    }.getOrDefault(AetherSettings())
+  }
+
+  private fun saveAetherSettings(s: AetherSettings) {
+    val obj = JSONObject()
+      .put("enabled", s.enabled)
+      .put("protocol", s.protocol)
+      .put("useHttp2", s.useHttp2)
+      .put("scanMode", s.scanMode)
+      .put("noizeProfile", s.noizeProfile)
+      .put("peerEndpoint", s.peerEndpoint)
+      .put("masqueSni", s.masqueSni)
+      .put("fragment", s.fragment)
+      .put("echMode", s.echMode)
+      .put("dnsServers", s.dnsServers)
+      .put("apiAddress", s.apiAddress)
+      .put("apiHost", s.apiHost)
+      .put("quickReconnect", s.quickReconnect)
+      .put("warpPublicKey", s.warpPublicKey)
+      .put("warpPrivateKey", s.warpPrivateKey)
+      .put("deviceId", s.deviceId)
+    prefs.edit().putString(KEY_AETHER_JSON, obj.toString()).apply()
+  }
+
+  companion object {
+    private const val PREFS_NAME = "ovpn_socks_prefs"
+    private const val KEY_PROFILES_JSON = "profiles_json"
+    private const val KEY_SELECTED_PROFILE_ID = "selected_profile_id"
+    private const val KEY_LISTEN_ADDRESS = "listen_address"
+    private const val KEY_LISTEN_PORT = "listen_port"
+    private const val KEY_CHECK_URL = "check_url"
+    private const val KEY_VPN_MODE = "vpn_mode"
+    private const val KEY_AETHER_JSON = "aether_settings_json"
+    private const val DEFAULT_CHECK_URL = "https://cp.cloudflare.com"
+  }
+}
