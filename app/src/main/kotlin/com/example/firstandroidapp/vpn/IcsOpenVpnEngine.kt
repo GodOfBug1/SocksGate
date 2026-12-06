@@ -34,6 +34,7 @@ class IcsOpenVpnEngine(
 ) {
   private val running = AtomicBoolean(false)
   private val stoppedManually = AtomicBoolean(false)
+  private val mgmtConnected = AtomicBoolean(false)
 
   private var process: Process? = null
   private var serverSocket: LocalServerSocket? = null
@@ -115,7 +116,7 @@ class IcsOpenVpnEngine(
         try {
           proc.inputStream.bufferedReader().useLines { lines ->
             lines.forEach { line ->
-              if (line.isNotBlank()) {
+              if (line.isNotBlank() && !mgmtConnected.get()) {
                 LogStore.d(TAG, line)
               }
             }
@@ -147,6 +148,7 @@ class IcsOpenVpnEngine(
     try {
       val server = serverSocket ?: throw IOException("Management server socket closed")
       val sock = server.accept()
+      mgmtConnected.set(true)
       mgmtSocket = sock
       mgmtOut = sock.outputStream
       runCatching { server.close() }
@@ -254,15 +256,15 @@ class IcsOpenVpnEngine(
         }
       }
       "LOG" -> {
-        val parts = arg.split(',', limit = 4)
-        if (parts.size == 4) {
+        val parts = arg.split(',', limit = 3)
+        if (parts.size == 3) {
           val level = when (parts[1]) {
-            "F", "N" -> LogLevel.ERROR
+            "F", "N", "E" -> LogLevel.ERROR
             "W" -> LogLevel.WARN
             "D" -> LogLevel.DEBUG
             else -> LogLevel.INFO
           }
-          val msg = parts[3]
+          val msg = parts[2]
           if (!msg.startsWith("MANAGEMENT: CMD")) {
             LogStore.append(level, TAG, msg)
           }
@@ -438,12 +440,19 @@ class IcsOpenVpnEngine(
       "route-noexec",
       "machine-readable-output",
       "allow-recursive-routing",
+      "mute",
     )
 
     fun sanitizeConfig(rawConfig: String, mgmtSocketPath: String): String {
       val lines = rawConfig.replace("\r\n", "\n").replace("\r", "\n").split("\n")
       val out = StringBuilder()
       var insideXml = false
+      var hasDataCiphers = false
+      var hasDataCiphersFallback = false
+      var hasTlsCertProfile = false
+      var hasProviders = false
+      var foundCipher: String? = null
+      var foundDataCiphers: String? = null
 
       for (line in lines) {
         val trimmed = line.trim()
@@ -467,7 +476,19 @@ class IcsOpenVpnEngine(
         when {
           first in stripDirectives -> Unit
           first == "auth-user-pass" -> out.append("auth-user-pass\n")
-          else -> out.append(line).append('\n')
+          else -> {
+            when (first) {
+              "data-ciphers" -> {
+                hasDataCiphers = true
+                foundDataCiphers = tokens.getOrNull(1)?.uppercase()
+              }
+              "data-ciphers-fallback" -> hasDataCiphersFallback = true
+              "cipher" -> if (tokens.size >= 2) foundCipher = tokens[1].uppercase()
+              "tls-cert-profile" -> hasTlsCertProfile = true
+              "providers" -> hasProviders = true
+            }
+            out.append(line).append('\n')
+          }
         }
       }
 
@@ -476,10 +497,38 @@ class IcsOpenVpnEngine(
       out.append("management-client\n")
       out.append("management-query-passwords\n")
       out.append("management-hold\n")
-      out.append("machine-readable-output\n")
       out.append("allow-recursive-routing\n")
       out.append("ifconfig-noexec\n")
       out.append("route-noexec\n")
+      out.append("mute 0\n")
+
+      val defaultCiphers = mutableListOf(
+        "AES-256-GCM",
+        "AES-128-GCM",
+        "CHACHA20-POLY1305",
+        "AES-256-CBC",
+        "AES-128-CBC",
+      )
+      if (!hasDataCiphers) {
+        if (foundCipher != null && !defaultCiphers.contains(foundCipher)) {
+          defaultCiphers.add(foundCipher!!)
+        }
+        out.append("data-ciphers ").append(defaultCiphers.joinToString(":")).append('\n')
+      }
+      if (!hasDataCiphersFallback && foundCipher != null) {
+        out.append("data-ciphers-fallback ").append(foundCipher).append('\n')
+      }
+      val effectiveCiphers = foundDataCiphers ?: defaultCiphers.joinToString(":")
+      val needsLegacy = listOf("BF-CBC", "DES", "CAST5").any { alg ->
+        effectiveCiphers.contains(alg) || (foundCipher?.contains(alg) == true)
+      }
+      if (!hasProviders && needsLegacy) {
+        out.append("providers legacy default\n")
+      }
+      if (!hasTlsCertProfile) {
+        out.append("tls-cert-profile insecure\n")
+      }
+
       return out.toString()
     }
 
