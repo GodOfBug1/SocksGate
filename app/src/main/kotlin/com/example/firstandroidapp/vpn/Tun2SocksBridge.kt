@@ -22,6 +22,8 @@ class Tun2SocksBridge(
   private val socksHost: String,
   private val socksPort: Int,
   private val mtu: Int = 1400,
+  private val socksUsername: String = "",
+  private val socksPassword: String = "",
 ) {
   private val running = AtomicBoolean(false)
   private val random = SecureRandom()
@@ -162,13 +164,41 @@ class Tun2SocksBridge(
     val out = sock.getOutputStream()
     val inp = DataInputStream(sock.getInputStream())
 
-    out.write(byteArrayOf(0x05, 0x01, 0x00))
-    out.flush()
-    val methodResp = ByteArray(2)
-    inp.readFully(methodResp)
-    if (methodResp[0].toInt() != 0x05 || methodResp[1].toInt() != 0x00) {
-      sock.close()
-      throw IllegalStateException("SOCKS5 greeting rejected")
+    val useAuth = socksUsername.isNotEmpty() || socksPassword.isNotEmpty()
+    if (useAuth) {
+      out.write(byteArrayOf(0x05, 0x01, 0x02))
+      out.flush()
+      val methodResp = ByteArray(2)
+      inp.readFully(methodResp)
+      if (methodResp[0].toInt() != 0x05 || methodResp[1].toInt() != 0x02) {
+        sock.close()
+        throw IllegalStateException("SOCKS5 user/pass method rejected")
+      }
+      val uBytes = socksUsername.toByteArray(Charsets.UTF_8)
+      val pBytes = socksPassword.toByteArray(Charsets.UTF_8)
+      val authReq = ByteArray(3 + uBytes.size + pBytes.size)
+      authReq[0] = 0x01
+      authReq[1] = uBytes.size.toByte()
+      System.arraycopy(uBytes, 0, authReq, 2, uBytes.size)
+      authReq[2 + uBytes.size] = pBytes.size.toByte()
+      System.arraycopy(pBytes, 0, authReq, 3 + uBytes.size, pBytes.size)
+      out.write(authReq)
+      out.flush()
+      val authResp = ByteArray(2)
+      inp.readFully(authResp)
+      if (authResp[0].toInt() != 0x01 || authResp[1].toInt() != 0x00) {
+        sock.close()
+        throw IllegalStateException("SOCKS5 authentication rejected")
+      }
+    } else {
+      out.write(byteArrayOf(0x05, 0x01, 0x00))
+      out.flush()
+      val methodResp = ByteArray(2)
+      inp.readFully(methodResp)
+      if (methodResp[0].toInt() != 0x05 || methodResp[1].toInt() != 0x00) {
+        sock.close()
+        throw IllegalStateException("SOCKS5 greeting rejected")
+      }
     }
 
     val ipBytes = InetAddress.getByName(host).address

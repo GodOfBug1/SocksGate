@@ -37,8 +37,10 @@ class TunnelVpnService : VpnService() {
       }
       ACTION_START -> {
         val socksHost = intent.getStringExtra(EXTRA_SOCKS_HOST) ?: "127.0.0.1"
-        val socksPort = intent.getIntExtra(EXTRA_SOCKS_PORT, 1080)
-        startTunnel(socksHost, socksPort)
+        val socksPort = intent.getIntExtra(EXTRA_SOCKS_PORT, 10810)
+        val socksUsername = intent.getStringExtra(EXTRA_SOCKS_USERNAME) ?: ""
+        val socksPassword = intent.getStringExtra(EXTRA_SOCKS_PASSWORD) ?: ""
+        startTunnel(socksHost, socksPort, socksUsername, socksPassword)
         return START_STICKY
       }
       else -> return START_NOT_STICKY
@@ -56,7 +58,12 @@ class TunnelVpnService : VpnService() {
     super.onDestroy()
   }
 
-  private fun startTunnel(socksHost: String, socksPort: Int) {
+  private fun startTunnel(
+    socksHost: String,
+    socksPort: Int,
+    socksUsername: String,
+    socksPassword: String,
+  ) {
     stopResources()
     val notification = buildNotification("Device VPN active via $socksHost:$socksPort")
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -87,6 +94,8 @@ class TunnelVpnService : VpnService() {
       socksHost = socksHost,
       socksPort = socksPort,
       mtu = 1400,
+      socksUsername = socksUsername,
+      socksPassword = socksPassword,
     )
     bridge = b
     bridgeThread = Thread({
@@ -142,12 +151,22 @@ class TunnelVpnService : VpnService() {
     const val ACTION_STOP = "com.example.firstandroidapp.VPN_MODE_STOP"
     private const val EXTRA_SOCKS_HOST = "extra_socks_host"
     private const val EXTRA_SOCKS_PORT = "extra_socks_port"
+    private const val EXTRA_SOCKS_USERNAME = "extra_socks_username"
+    private const val EXTRA_SOCKS_PASSWORD = "extra_socks_password"
 
-    fun createStartIntent(context: Context, socksHost: String, socksPort: Int): Intent =
+    fun createStartIntent(
+      context: Context,
+      socksHost: String,
+      socksPort: Int,
+      socksUsername: String = "",
+      socksPassword: String = "",
+    ): Intent =
       Intent(context, TunnelVpnService::class.java).apply {
         action = ACTION_START
         putExtra(EXTRA_SOCKS_HOST, socksHost)
         putExtra(EXTRA_SOCKS_PORT, socksPort)
+        putExtra(EXTRA_SOCKS_USERNAME, socksUsername)
+        putExtra(EXTRA_SOCKS_PASSWORD, socksPassword)
       }
 
     fun createStopIntent(context: Context): Intent =

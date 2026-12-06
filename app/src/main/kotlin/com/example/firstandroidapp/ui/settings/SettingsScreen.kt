@@ -16,6 +16,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.firstandroidapp.data.ProxySettings
 
@@ -32,13 +35,22 @@ import com.example.firstandroidapp.data.ProxySettings
 fun SettingsScreen(
   proxySettings: ProxySettings,
   isEngineRunning: Boolean,
-  onSaveSettings: (address: String, portText: String, checkUrlText: String) -> String?,
+  onSaveSettings: (
+    address: String,
+    portText: String,
+    checkUrlText: String,
+    username: String,
+    password: String,
+  ) -> String?,
   onSavedSuccess: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var address by remember(proxySettings.listenAddress) { mutableStateOf(proxySettings.listenAddress) }
   var portText by remember(proxySettings.listenPort) { mutableStateOf(proxySettings.listenPort.toString()) }
   var checkUrl by remember(proxySettings.checkUrl) { mutableStateOf(proxySettings.checkUrl) }
+  var username by remember(proxySettings.username) { mutableStateOf(proxySettings.username) }
+  var password by remember(proxySettings.password) { mutableStateOf(proxySettings.password) }
+  var showPassword by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
 
   Column(
@@ -66,7 +78,7 @@ fun SettingsScreen(
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Configure the local address and port where the OpenVPN tunnel is exposed over SOCKS5.",
+          text = "Configure the local address, port, and optional username/password authentication for the SOCKS5 proxy.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -109,10 +121,47 @@ fun SettingsScreen(
             }
           },
           label = { Text("Listening Port") },
-          placeholder = { Text("1080") },
+          placeholder = { Text("10810") },
           singleLine = true,
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
           modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+          value = username,
+          onValueChange = {
+            username = it
+            errorText = null
+          },
+          label = { Text("SOCKS5 Username (optional)") },
+          placeholder = { Text("Leave blank for no auth") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+          value = password,
+          onValueChange = {
+            password = it
+            errorText = null
+          },
+          label = { Text("SOCKS5 Password (optional)") },
+          placeholder = { Text("Leave blank for no auth") },
+          singleLine = true,
+          visualTransformation = if (showPassword) VisualTransformation.None else PasswordVisualTransformation(),
+          trailingIcon = {
+            if (password.isNotEmpty()) {
+              TextButton(onClick = { showPassword = !showPassword }) {
+                Text(if (showPassword) "Hide" else "Show")
+              }
+            }
+          },
+          modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+          text = "Leave both username and password blank to allow unauthenticated local connections.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
         OutlinedTextField(
@@ -145,7 +194,7 @@ fun SettingsScreen(
 
         Button(
           onClick = {
-            val validationError = onSaveSettings(address, portText, checkUrl)
+            val validationError = onSaveSettings(address, portText, checkUrl, username, password)
             if (validationError != null) {
               errorText = validationError
             } else {
@@ -181,6 +230,15 @@ fun SettingsScreen(
           text = "socks5://${proxySettings.listenAddress}:${proxySettings.listenPort}",
           style = MaterialTheme.typography.bodyLarge,
           fontFamily = FontFamily.Monospace,
+        )
+        Text(
+          text = if (proxySettings.username.isNotEmpty() || proxySettings.password.isNotEmpty()) {
+            "Authentication: Enabled (${proxySettings.username})"
+          } else {
+            "Authentication: Disabled"
+          },
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
     }
