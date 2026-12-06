@@ -1,6 +1,8 @@
 package com.example.firstandroidapp.vpn
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,6 +19,8 @@ class IcsOpenVpnEngineTest {
       auth-user-pass creds.txt
       management 127.0.0.1 7505
       management-query-proxy
+      ifconfig-noexec
+      route-noexec
       daemon
       <ca>
       -----BEGIN CERTIFICATE-----
@@ -39,12 +43,21 @@ class IcsOpenVpnEngineTest {
     assertTrue(sanitized.contains("management-client"))
     assertTrue(sanitized.contains("management-query-passwords"))
     assertTrue(sanitized.contains("management-hold"))
-    assertTrue(sanitized.contains("ifconfig-noexec"))
-    assertTrue(sanitized.contains("route-noexec"))
+    assertFalse(sanitized.contains("ifconfig-noexec"))
+    assertFalse(sanitized.contains("route-noexec"))
     assertTrue(sanitized.contains("mute 0"))
     assertTrue(sanitized.contains("data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-128-CBC"))
     assertTrue(sanitized.contains("data-ciphers-fallback AES-256-CBC"))
     assertTrue(sanitized.contains("tls-cert-profile insecure"))
     assertTrue(sanitized.contains("-----BEGIN CERTIFICATE-----"))
+  }
+
+  @Test
+  fun parsesPushReplyIpAndDns() {
+    val line = "PUSH: Received control message: 'PUSH_REPLY,dhcp-option DNS 172.16.0.4,ping 20,ping-restart 60,topology subnet,route-gateway 172.18.8.1,ifconfig 172.18.11.188 255.255.248.0,peer-id 127'"
+    val parsed = IcsOpenVpnEngine.parsePushReply(line)
+    assertNotNull(parsed)
+    assertEquals("172.18.11.188", parsed?.localIp)
+    assertEquals(listOf("172.16.0.4"), parsed?.dnsServers)
   }
 }

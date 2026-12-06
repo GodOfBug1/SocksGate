@@ -23,6 +23,11 @@ data class TunnelConfig(
   val mtu: Int = 1400,
 )
 
+data class PushReplyParams(
+  val localIp: String?,
+  val dnsServers: List<String>,
+)
+
 class IcsOpenVpnEngine(
   private val context: Context,
   private val rawConfig: String,
@@ -45,7 +50,7 @@ class IcsOpenVpnEngine(
   private val tunWriteLock = Any()
 
   private val fdQueue = LinkedList<FileDescriptor>()
-  private var tunnelIp: String = "10.8.0.2"
+  private var tunnelIp: String = DEFAULT_TUNNEL_IP
   private var tunnelMtu: Int = 1400
   private val dnsServers = mutableListOf<String>()
 
@@ -240,6 +245,9 @@ class IcsOpenVpnEngine(
       "STATE" -> {
         val parts = arg.split(',', limit = 3)
         val stateName = parts.getOrNull(1).orEmpty()
+        if (stateName == "GET_CONFIG") {
+          dnsServers.clear()
+        }
         val stage = when (stateName) {
           "RESOLVE" -> "Resolving OpenVPN server..."
           "TCP_CONNECT" -> "Connecting TCP to OpenVPN..."
@@ -267,6 +275,18 @@ class IcsOpenVpnEngine(
           val msg = parts[2]
           if (!msg.startsWith("MANAGEMENT: CMD")) {
             LogStore.append(level, TAG, msg)
+          }
+          if (msg.contains("PUSH_REPLY,")) {
+            parsePushReply(msg)?.let { parsed ->
+              if (parsed.localIp != null && tunnelIp == DEFAULT_TUNNEL_IP) {
+                tunnelIp = parsed.localIp
+              }
+              for (dns in parsed.dnsServers) {
+                if (!dnsServers.contains(dns)) {
+                  dnsServers.add(dns)
+                }
+              }
+            }
           }
         }
       }
@@ -302,11 +322,15 @@ class IcsOpenVpnEngine(
             val tokens = extra.split(' ').filter { it.isNotEmpty() }
             if (tokens.isNotEmpty()) tunnelIp = tokens[0]
             if (tokens.size >= 3) tunnelMtu = tokens[2].toIntOrNull() ?: tunnelMtu
+            LogStore.d(TAG, "IFCONFIG -> ip=$tunnelIp mtu=$tunnelMtu (raw='$extra')")
             sendMgmtCommand("needok 'IFCONFIG' ok\n")
           }
           "DNSSERVER", "DNS6SERVER" -> {
             if (needed == "DNSSERVER" && extra.isNotBlank()) {
-              dnsServers.add(extra)
+              if (!dnsServers.contains(extra)) {
+                dnsServers.add(extra)
+              }
+              LogStore.d(TAG, "DNSSERVER -> $extra")
             }
             sendMgmtCommand("needok '$needed' ok\n")
           }
@@ -349,17 +373,32 @@ class IcsOpenVpnEngine(
 
       fdLocal = fdForApp
 
+      val effectiveDns = (dnsServers + listOf("1.1.1.1", "8.8.8.8")).distinct()
+      LogStore.i(TAG, "Opening userspace TUN: ip=$tunnelIp mtu=$tunnelMtu dns=$effectiveDns")
+
+      val loggedFirstTx = AtomicBoolean(false)
+      val loggedFirstRx = AtomicBoolean(false)
+
       val cfg = TunnelConfig(
         localIp = tunnelIp,
         prefixLength = 24,
-        dnsServers = dnsServers.ifEmpty { listOf("1.1.1.1", "8.8.8.8") },
+        dnsServers = effectiveDns,
         mtu = tunnelMtu,
       )
       val onInboundIpPacket = onTunnelReady(cfg) { ipPacket ->
         if (!running.get()) return@onTunnelReady
         val activeFd = fdLocal ?: return@onTunnelReady
         synchronized(tunWriteLock) {
-          runCatching { Os.write(activeFd, ipPacket, 0, ipPacket.size) }
+          try {
+            Os.write(activeFd, ipPacket, 0, ipPacket.size)
+            if (loggedFirstTx.compareAndSet(false, true)) {
+              LogStore.d(TAG, "First TUN TX packet (${ipPacket.size}B, ${formatIpPacketSummary(ipPacket)})")
+            }
+          } catch (e: Exception) {
+            if (running.get()) {
+              LogStore.w(TAG, "TUN write error: ${e.message}")
+            }
+          }
         }
       }
 
@@ -368,11 +407,18 @@ class IcsOpenVpnEngine(
         while (running.get()) {
           val n = try {
             Os.read(fdForApp, buf, 0, buf.size)
-          } catch (_: Exception) {
+          } catch (e: Exception) {
+            if (running.get()) {
+              LogStore.w(TAG, "TUN read error: ${e.message}")
+            }
             break
           }
           if (n <= 0) break
-          onInboundIpPacket(buf.copyOfRange(0, n))
+          val pkt = buf.copyOfRange(0, n)
+          if (loggedFirstRx.compareAndSet(false, true)) {
+            LogStore.d(TAG, "First TUN RX packet (${n}B, ${formatIpPacketSummary(pkt)})")
+          }
+          onInboundIpPacket(pkt)
         }
       }.apply {
         isDaemon = true
@@ -427,6 +473,7 @@ class IcsOpenVpnEngine(
 
   companion object {
     private const val TAG = "OpenVPN"
+    private const val DEFAULT_TUNNEL_IP = "10.8.0.2"
 
     private val stripDirectives = setOf(
       "management",
@@ -502,8 +549,6 @@ class IcsOpenVpnEngine(
       out.append("management-query-passwords\n")
       out.append("management-hold\n")
       out.append("allow-recursive-routing\n")
-      out.append("ifconfig-noexec\n")
-      out.append("route-noexec\n")
       out.append("mute 0\n")
 
       val defaultCiphers = mutableListOf(
@@ -534,6 +579,43 @@ class IcsOpenVpnEngine(
       }
 
       return out.toString()
+    }
+
+    fun parsePushReply(logMessage: String): PushReplyParams? {
+      val idx = logMessage.indexOf("PUSH_REPLY,")
+      if (idx < 0) return null
+      var body = logMessage.substring(idx)
+      val closingQuote = body.indexOf('\'')
+      if (closingQuote >= 0) {
+        body = body.substring(0, closingQuote)
+      }
+      var localIp: String? = null
+      val dns = mutableListOf<String>()
+      for (part in body.split(',')) {
+        val tokens = part.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        if (tokens.size >= 2 && tokens[0].equals("ifconfig", ignoreCase = true)) {
+          localIp = tokens[1]
+        } else if (tokens.size >= 3 &&
+          tokens[0].equals("dhcp-option", ignoreCase = true) &&
+          tokens[1].equals("DNS", ignoreCase = true)
+        ) {
+          val addr = tokens[2]
+          if (!dns.contains(addr)) {
+            dns.add(addr)
+          }
+        }
+      }
+      return PushReplyParams(localIp = localIp, dnsServers = dns)
+    }
+
+    private fun formatIpPacketSummary(pkt: ByteArray): String {
+      if (pkt.size < 20) return "non-IPv4/short"
+      val version = (pkt[0].toInt() and 0xF0) ushr 4
+      if (version != 4) return "non-IPv4/short"
+      val proto = pkt[9].toInt() and 0xFF
+      val src = "${pkt[12].toInt() and 0xFF}.${pkt[13].toInt() and 0xFF}.${pkt[14].toInt() and 0xFF}.${pkt[15].toInt() and 0xFF}"
+      val dst = "${pkt[16].toInt() and 0xFF}.${pkt[17].toInt() and 0xFF}.${pkt[18].toInt() and 0xFF}.${pkt[19].toInt() and 0xFF}"
+      return "v4 proto=$proto $src->$dst"
     }
 
     private fun escapeMgmtString(value: String): String =
