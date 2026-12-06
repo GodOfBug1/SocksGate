@@ -1,20 +1,27 @@
-# OpenVPN SOCKS5
+# SocksGate
 
-An Android OpenVPN client that exposes the VPN tunnel as a local **SOCKS5 proxy** (RFC 1928), with optional **Aether WARP MASQUE** chaining (`CluvexStudio/Aether`) and an optional **Proxy Mode / VPN Mode** toggle.
+**SocksGate** is an Android OpenVPN client that exposes your VPN tunnel through a local **SOCKS5 proxy** (RFC 1928), with optional **Aether WARP MASQUE** chaining (`CluvexStudio/Aether`) and an optional **Proxy Mode / VPN Mode** toggle.
 
-Designed so you can keep **Proxy Mode** enabled without creating an Android `VpnService`—allowing another VPN app (such as v2rayNG, NekoBox, or Clash) to hold Android's single VPN slot and chain into this app's local SOCKS5 proxy.
+Designed so you can keep **Proxy Mode** enabled without creating an Android `VpnService`—allowing another VPN or proxy app (such as v2rayNG, NekoBox, or Clash) to hold Android's single VPN slot and chain into SocksGate's local SOCKS5 proxy.
+
+Repository: [https://github.com/GodOfBug1/SocksGate](https://github.com/GodOfBug1/SocksGate)
 
 ---
 
 ## Features
 
-- **OpenVPN Core (`schwabe/ics-openvpn` v0.7.69)**: Uses the official OpenVPN 2.6 native binaries (`libovpnexec.so` + `libopenvpn.so`) with management-socket IPC and Unix socketpair bridging so diverse `.ovpn` configs (TLS-auth/TLS-crypt, compression, custom ciphers, TCP/UDP, certificates) work reliably.
+- **OpenVPN Core (`schwabe/ics-openvpn` v0.7.69)**: Uses native OpenVPN 2.7 binaries (`libovpnexec.so` + `libopenvpn.so`) with management-socket IPC and Unix socketpair bridging so diverse `.ovpn` configs (TLS-auth/TLS-crypt, custom ciphers, TCP/UDP, inline certificates) connect reliably.
 - **Local SOCKS5 Proxy (Proxy Mode)**: Exposes the OpenVPN tunnel via an in-process userspace IPv4/TCP/UDP-DNS stack (`UserspaceNetStack`) and RFC 1928 SOCKS5 server without acquiring Android's `VpnService`.
-- **Optional VPN Mode**: Switch between **Proxy Mode (Chainable SOCKS5)** and **VPN Mode (Device-wide)** directly from the Home screen.
-- **Aether Core Chaining (`CluvexStudio/Aether` v2.4.0)**: Optionally chain Cloudflare WARP (MASQUE over HTTP/2 or HTTP/3, `--mim`, `--gool`, `--wg`) on top of the OpenVPN tunnel (`OpenVPN → Aether → SOCKS5`). Default scan mode is `turbo` with MASQUE SNI `check-host.net`.
-- **Aether Settings & WARP Keypair Generator**: Dedicated drawer page to generate ECDSA P-256 WARP MASQUE keys, register a WARP device identity, and configure Aether flags (`--scan`, `--noize`, `--masque-sni`, `--peer`, `--ech`, `--fragment`, `--api-address`, `--api-host`, etc.).
-- **Profile Management**: Import `.ovpn` files, edit config parameters (name, host, port, protocol, cipher, or raw config), delete with confirmation prompt, prompt for username/password with an option to save credentials, and inspect live logs from the bottom menu item.
-- **Connection Latency Check**: Probe connectivity through the active SOCKS5 proxy (default `https://cp.cloudflare.com`, customizable in Settings) and display round-trip latency in `ms`.
+- **Optional VPN Mode**: Toggle between **Proxy Mode (Chainable SOCKS5)** and **VPN Mode (Device-wide)** directly from the Home screen.
+- **Aether Core Chaining (`CluvexStudio/Aether` v2.4.0)**: Optionally chain Cloudflare WARP (`masque`, `mim`, `gool`, `wg`) on top of the OpenVPN tunnel (`OpenVPN → Aether → SOCKS5`). Default scan mode is `turbo` with MASQUE SNI `www.cloudflare.com`.
+- **Dedicated Navigation Pages**:
+  - **Home** — `SocksGate Engine` card with 3-state status (`Disconnected`, `Connecting`, `Connected`), stage indicator, Proxy Mode / VPN Mode & Aether toggles, Start/Stop button, connection latency check (`https://cp.cloudflare.com`, customizable in Settings), and active profile summary.
+  - **OpenVPN Configs** — Import `.ovpn` files, select active profile, edit config fields or raw `.ovpn` text, manage saved credentials, and delete with confirmation.
+  - **Aether Settings** — Generate ECDSA P-256 WARP MASQUE keypairs, register a WARP device identity, and configure Aether CLI options (`--scan`, `--noize`, `--masque-sni`, `--peer`, `--ech`, `--fragment`, `--api-address`, `--api-host`, etc.).
+  - **Settings** — Configure SOCKS5 listen address, port, and connection check URL.
+  - **About** — App overview, GitHub link, open-source credits, GPL-3.0 license info, and app version.
+  - **Logs** — Live engine logs anchored at the bottom of the drawer with copy and clear actions.
+- **Brand Theme**: Custom Navy (`#073364`) and Orange (`#FD8828`) Material 3 light & dark palette matching the SocksGate icon.
 
 ---
 
@@ -48,7 +55,7 @@ Device Apps ──▶ TunnelVpnService (VpnService + Tun2SocksBridge) ──▶ 
 - `app/src/main/kotlin/com/example/firstandroidapp/`
   - `MainActivity.kt` & `Navigation.kt` — App entry point, Material 3 `ModalNavigationDrawer` menu, and permission handling
   - `data/` — `AppModels.kt`, `OvpnParser.kt`, `ConfigRepository.kt`, `LogStore.kt`, `WarpKeyGenerator.kt`
-  - `ui/` — `MainViewModel.kt`, `main/HomeScreen.kt`, `aether/AetherSettingsScreen.kt`, `logs/LogsScreen.kt`, `settings/SettingsScreen.kt`
+  - `ui/` — `MainViewModel.kt`, `main/HomeScreen.kt`, `configs/OvpnConfigsScreen.kt`, `aether/AetherSettingsScreen.kt`, `settings/SettingsScreen.kt`, `about/AboutScreen.kt`, `logs/LogsScreen.kt`, `theme/`
   - `vpn/` — `OpenVpnSocksService.kt`, `IcsOpenVpnEngine.kt`, `UserspaceNetStack.kt`, `Socks5ProxyServer.kt`, `AetherProcessManager.kt`, `ConnectivityChecker.kt`, `TunnelVpnService.kt`, `Tun2SocksBridge.kt`
 - `app/src/main/jniLibs/` — Bundled `libovpnexec.so`, `libopenvpn.so` (`schwabe/ics-openvpn` v0.7.69), and `libaether.so` (`CluvexStudio/Aether` v2.4.0) for `arm64-v8a` & `x86_64`
 
@@ -74,7 +81,15 @@ android run
 
 ---
 
-## Credits
+## Open-Source Projects Used
 
+- [schwabe/ics-openvpn](https://github.com/schwabe/ics-openvpn) — OpenVPN for Android (GPL-2.0)
 - [CluvexStudio/Aether](https://github.com/CluvexStudio/Aether) — Rust userspace WARP core (MASQUE over HTTP/3 & HTTP/2)
-- [schwabe/ics-openvpn](https://github.com/schwabe/ics-openvpn) — OpenVPN for Android
+- [OpenSSL](https://github.com/openssl/openssl) — TLS and cryptography library (Apache-2.0)
+- [Jetpack Compose & Material 3](https://developer.android.com/jetpack/compose) — Android declarative UI toolkit (Apache-2.0)
+
+---
+
+## License
+
+SocksGate is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for details.

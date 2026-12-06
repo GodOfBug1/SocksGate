@@ -263,7 +263,7 @@ fun AetherSettingsScreen(
           value = masqueSni,
           onValueChange = { masqueSni = it },
           label = { Text("MASQUE SNI (--masque-sni)") },
-          placeholder = { Text("check-host.net") },
+          placeholder = { Text("www.cloudflare.com") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -353,7 +353,7 @@ fun AetherSettingsScreen(
                 scanMode = scanMode,
                 noizeProfile = noizeProfile,
                 peerEndpoint = peerEndpoint.trim(),
-                masqueSni = masqueSni.trim().ifEmpty { "check-host.net" },
+                masqueSni = masqueSni.trim().ifEmpty { "www.cloudflare.com" },
                 fragment = fragment,
                 echMode = echMode.trim(),
                 dnsServers = dnsServers.trim(),

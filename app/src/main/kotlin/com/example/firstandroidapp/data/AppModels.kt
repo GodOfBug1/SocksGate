@@ -31,7 +31,7 @@ data class AetherSettings(
   val scanMode: String = "turbo",
   val noizeProfile: String = "balanced",
   val peerEndpoint: String = "",
-  val masqueSni: String = "check-host.net",
+  val masqueSni: String = "www.cloudflare.com",
   val fragment: Boolean = false,
   val echMode: String = "",
   val dnsServers: String = "",

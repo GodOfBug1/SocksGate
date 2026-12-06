@@ -543,7 +543,7 @@ class IcsOpenVpnEngine(
         }
       }
 
-      out.append("\n# Managed by OpenVPN SOCKS5\n")
+      out.append("\n# Managed by SocksGate\n")
       out.append("management ").append(mgmtSocketPath).append(" unix\n")
       out.append("management-client\n")
       out.append("management-query-passwords\n")

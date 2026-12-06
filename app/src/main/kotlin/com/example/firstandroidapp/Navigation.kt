@@ -7,15 +7,16 @@ import android.net.VpnService
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -42,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -52,8 +54,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.firstandroidapp.data.EngineState
 import com.example.firstandroidapp.data.LogStore
 import com.example.firstandroidapp.ui.MainViewModel
+import com.example.firstandroidapp.ui.about.AboutScreen
 import com.example.firstandroidapp.ui.aether.AetherSettingsScreen
+import com.example.firstandroidapp.ui.configs.OvpnConfigsScreen
 import com.example.firstandroidapp.ui.logs.LogsScreen
+import com.example.firstandroidapp.ui.main.CredentialsDialog
 import com.example.firstandroidapp.ui.main.HomeScreen
 import com.example.firstandroidapp.ui.settings.SettingsScreen
 import com.example.firstandroidapp.vpn.OpenVpnSocksService
@@ -61,9 +66,11 @@ import kotlinx.coroutines.launch
 
 enum class AppDestination(val title: String, val iconRes: Int) {
   HOME("Home", R.drawable.ic_home),
+  OVPN_CONFIGS("OpenVPN Configs", R.drawable.ic_configs),
   AETHER("Aether Settings", R.drawable.ic_vpn),
-  LOGS("Logs", R.drawable.ic_logs),
   SETTINGS("Settings", R.drawable.ic_settings),
+  ABOUT("About", R.drawable.ic_info),
+  LOGS("Logs", R.drawable.ic_logs),
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -193,15 +200,16 @@ fun MainNavigation(
       ModalDrawerSheet {
         Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp)) {
           Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-              painter = painterResource(R.drawable.ic_vpn),
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(28.dp),
+            Image(
+              painter = painterResource(R.drawable.ic_socksgate_logo),
+              contentDescription = "SocksGate logo",
+              modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(8.dp)),
             )
             Spacer(Modifier.width(12.dp))
             Text(
-              text = "OpenVPN SOCKS5",
+              text = "SocksGate",
               style = MaterialTheme.typography.titleLarge,
               fontWeight = FontWeight.Bold,
             )
@@ -214,7 +222,13 @@ fun MainNavigation(
           )
         }
         HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
-        listOf(AppDestination.HOME, AppDestination.AETHER, AppDestination.SETTINGS).forEach { destination ->
+        listOf(
+          AppDestination.HOME,
+          AppDestination.OVPN_CONFIGS,
+          AppDestination.AETHER,
+          AppDestination.SETTINGS,
+          AppDestination.ABOUT,
+        ).forEach { destination ->
           NavigationDrawerItem(
             label = { Text(destination.title) },
             icon = {
@@ -257,10 +271,14 @@ fun MainNavigation(
       snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
       topBar = {
         TopAppBar(
-          title = { Text(currentDestination.title) },
+          title = {
+            Text(if (currentDestination == AppDestination.HOME) "SocksGate" else currentDestination.title)
+          },
           colors = TopAppBarDefaults.topAppBarColors(
             containerColor = MaterialTheme.colorScheme.primaryContainer,
             titleContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            navigationIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            actionIconContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
           ),
           navigationIcon = {
             IconButton(onClick = { scope.launch { drawerState.open() } }) {
@@ -297,21 +315,16 @@ fun MainNavigation(
 
       when (currentDestination) {
         AppDestination.HOME -> {
+          val selectedProfile = profiles.firstOrNull { it.id == selectedProfileId }
           HomeScreen(
-            profiles = profiles,
-            selectedProfileId = selectedProfileId,
+            selectedProfile = selectedProfile,
+            profileCount = profiles.size,
             proxySettings = proxySettings,
             aetherSettings = aetherSettings,
             engineStatus = engineStatus,
-            pendingPrompt = pendingPrompt,
             connectionCheckResult = connectionCheckResult,
             isCheckingConnection = isCheckingConnection,
-            onLoadConfigClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
-            onSelectProfile = viewModel::selectProfile,
-            onReadRawConfig = viewModel::readRawConfig,
-            onEditConfig = viewModel::editProfileConfig,
-            onEditCredentials = { profile -> viewModel.openCredentialsEditor(profile) },
-            onDeleteProfile = viewModel::deleteProfile,
+            onOpenConfigsClick = { currentDestination = AppDestination.OVPN_CONFIGS },
             onToggleVpnMode = viewModel::setVpnMode,
             onToggleAether = viewModel::setAetherEnabled,
             onStartStopClick = {
@@ -326,13 +339,20 @@ fun MainNavigation(
               }
             },
             onCheckConnectionClick = viewModel::checkConnection,
-            onSubmitCredentials = { id, user, pass, save ->
-              val shouldStart = viewModel.submitCredentials(id, user, pass, save)
-              if (shouldStart) {
-                startWithNotificationCheck()
-              }
-            },
-            onDismissCredentials = viewModel::dismissCredentialsPrompt,
+            modifier = contentModifier,
+          )
+        }
+        AppDestination.OVPN_CONFIGS -> {
+          OvpnConfigsScreen(
+            profiles = profiles,
+            selectedProfileId = selectedProfileId,
+            engineStatus = engineStatus,
+            onLoadConfigClick = { openDocumentLauncher.launch(arrayOf("*/*")) },
+            onSelectProfile = viewModel::selectProfile,
+            onReadRawConfig = viewModel::readRawConfig,
+            onEditConfig = viewModel::editProfileConfig,
+            onEditCredentials = { profile -> viewModel.openCredentialsEditor(profile) },
+            onDeleteProfile = viewModel::deleteProfile,
             modifier = contentModifier,
           )
         }
@@ -352,17 +372,6 @@ fun MainNavigation(
             modifier = contentModifier,
           )
         }
-        AppDestination.LOGS -> {
-          LogsScreen(
-            logs = logs,
-            onClearLogs = viewModel::clearLogs,
-            onExportLogsText = viewModel::exportLogsText,
-            onCopied = {
-              scope.launch { snackbarHostState.showSnackbar("Logs copied to clipboard") }
-            },
-            modifier = contentModifier,
-          )
-        }
         AppDestination.SETTINGS -> {
           val isRunning = engineStatus.state == EngineState.CONNECTED ||
             engineStatus.state == EngineState.CONNECTING
@@ -376,9 +385,35 @@ fun MainNavigation(
             modifier = contentModifier,
           )
         }
+        AppDestination.ABOUT -> {
+          AboutScreen(modifier = contentModifier)
+        }
+        AppDestination.LOGS -> {
+          LogsScreen(
+            logs = logs,
+            onClearLogs = viewModel::clearLogs,
+            onExportLogsText = viewModel::exportLogsText,
+            onCopied = {
+              scope.launch { snackbarHostState.showSnackbar("Logs copied to clipboard") }
+            },
+            modifier = contentModifier,
+          )
+        }
       }
     }
   }
+
+  val prompt = pendingPrompt
+  if (prompt != null) {
+    CredentialsDialog(
+      prompt = prompt,
+      onConfirm = { user, pass, save ->
+        val shouldStart = viewModel.submitCredentials(prompt.profileId, user, pass, save)
+        if (shouldStart) {
+          startWithNotificationCheck()
+        }
+      },
+      onDismiss = viewModel::dismissCredentialsPrompt,
+    )
+  }
 }
-
-

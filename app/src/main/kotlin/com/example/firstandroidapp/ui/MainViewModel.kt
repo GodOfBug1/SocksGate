@@ -62,7 +62,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   init {
     if (LogStore.logs.value.isEmpty()) {
       val s = proxySettings.value
-      LogStore.i("App", "OpenVPN SOCKS5 ready. Default proxy ${s.listenAddress}:${s.listenPort}")
+      LogStore.i("App", "SocksGate ready. Default proxy ${s.listenAddress}:${s.listenPort}")
     }
   }
 

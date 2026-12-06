@@ -8,10 +8,10 @@ import org.junit.Test
 
 class AetherProcessManagerTest {
   @Test
-  fun defaultAetherSettingsUseTurboAndCheckHostSni() {
+  fun defaultAetherSettingsUseTurboAndCloudflareSni() {
     val defaults = AetherSettings()
     assertEquals("turbo", defaults.scanMode)
-    assertEquals("check-host.net", defaults.masqueSni)
+    assertEquals("www.cloudflare.com", defaults.masqueSni)
   }
 
   @Test
