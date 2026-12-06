@@ -66,7 +66,7 @@ class TunnelVpnService : VpnService() {
     }
 
     val pfd = Builder()
-      .setSession("OpenVPN SOCKS5 VPN")
+      .setSession("SocksGate VPN")
       .setMtu(1400)
       .addAddress("10.233.0.1", 24)
       .addRoute("0.0.0.0", 0)
@@ -126,7 +126,7 @@ class TunnelVpnService : VpnService() {
       Notification.Builder(this)
     }
     return builder
-      .setContentTitle("OpenVPN SOCKS5 (VPN Mode)")
+      .setContentTitle("SocksGate (VPN Mode)")
       .setContentText(text)
       .setSmallIcon(R.drawable.ic_vpn)
       .setOngoing(true)

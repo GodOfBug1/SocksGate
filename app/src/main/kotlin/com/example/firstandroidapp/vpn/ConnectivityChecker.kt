@@ -57,7 +57,7 @@ object ConnectivityChecker {
 
       activeSocket.use { sock ->
         val out = sock.getOutputStream()
-        val req = "GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: OpenVPN-SOCKS5/1.0\r\nConnection: close\r\n\r\n"
+        val req = "GET $path HTTP/1.1\r\nHost: $host\r\nUser-Agent: SocksGate/1.0\r\nConnection: close\r\n\r\n"
         out.write(req.toByteArray(Charsets.US_ASCII))
         out.flush()
 

@@ -328,7 +328,7 @@ class ConfigRepository(context: Context) {
         scanMode = obj.optString("scanMode", "turbo"),
         noizeProfile = obj.optString("noizeProfile", "balanced"),
         peerEndpoint = obj.optString("peerEndpoint", ""),
-        masqueSni = obj.optString("masqueSni", "check-host.net"),
+        masqueSni = obj.optString("masqueSni", "www.cloudflare.com"),
         fragment = obj.optBoolean("fragment", false),
         echMode = obj.optString("echMode", ""),
         dnsServers = obj.optString("dnsServers", ""),

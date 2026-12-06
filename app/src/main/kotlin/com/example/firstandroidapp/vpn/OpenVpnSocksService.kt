@@ -219,7 +219,7 @@ class OpenVpnSocksService : Service() {
         tunnelIp = tunnelIp,
         socksEndpoint = "$listenAddress:$finalPort",
         errorMessage = null,
-        stageLabel = if (aetherEnabled) "OpenVPN → Aether WARP" else "OpenVPN SOCKS5",
+        stageLabel = if (aetherEnabled) "OpenVPN → Aether WARP" else "OpenVPN → SOCKS5",
       )
     }
     val modeStr = if (vpnMode) "VPN Mode" else "Proxy Mode"
@@ -329,7 +329,7 @@ class OpenVpnSocksService : Service() {
       val nm = getSystemService(NotificationManager::class.java) ?: return
       val channel = NotificationChannel(
         CHANNEL_ID,
-        "OpenVPN SOCKS5 Service",
+        "SocksGate Service",
         NotificationManager.IMPORTANCE_LOW,
       )
       nm.createNotificationChannel(channel)
