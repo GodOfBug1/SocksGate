@@ -19,7 +19,7 @@ import com.example.firstandroidapp.data.LogStore
 import com.example.firstandroidapp.data.OvpnParser
 
 class OpenVpnSocksService : Service() {
-  private var openVpnClient: OpenVpnProtocolClient? = null
+  private var openVpnEngine: IcsOpenVpnEngine? = null
   private var netStack: UserspaceNetStack? = null
   private var socks5Server: Socks5ProxyServer? = null
   private var aetherManager: AetherProcessManager? = null
@@ -113,10 +113,20 @@ class OpenVpnSocksService : Service() {
         "SOCKS5=$endpoint, aether=$aetherEnabled, vpnMode=$vpnMode",
     )
 
-    val client = OpenVpnProtocolClient(
-      config = parsed,
+    val engine = IcsOpenVpnEngine(
+      context = this,
+      rawConfig = rawConfig,
       username = username,
       password = password,
+      onStageUpdate = { stage ->
+        EngineStateHolder.update { cur ->
+          if (cur.state == EngineState.CONNECTING) {
+            cur.copy(stageLabel = stage)
+          } else {
+            cur
+          }
+        }
+      },
       onTunnelReady = { tunnelConfig, sendIpPacket ->
         val stack = UserspaceNetStack(
           localIp = tunnelConfig.localIp,
@@ -148,11 +158,12 @@ class OpenVpnSocksService : Service() {
 
           EngineStateHolder.update {
             it.copy(
+              state = EngineState.CONNECTING,
               tunnelIp = tunnelConfig.localIp,
-              stageLabel = "Starting Aether WARP MASQUE...",
+              stageLabel = "OpenVPN connected • Connecting to Aether...",
             )
           }
-          updateNotification("OpenVPN up • Starting Aether...")
+          updateNotification("OpenVPN up • Connecting to Aether...")
 
           val manager = AetherProcessManager(this)
           aetherManager = manager
@@ -161,6 +172,15 @@ class OpenVpnSocksService : Service() {
             upstreamSocksPort = upstreamPort,
             bindAddress = listenAddress,
             bindPort = listenPort,
+            onStageUpdate = { aetherStage ->
+              EngineStateHolder.update { cur ->
+                if (cur.state == EngineState.CONNECTING) {
+                  cur.copy(stageLabel = aetherStage)
+                } else {
+                  cur
+                }
+              }
+            },
             onReady = {
               onFinalProxyReady(tunnelConfig.localIp, listenPort)
             },
@@ -183,8 +203,8 @@ class OpenVpnSocksService : Service() {
       },
     )
 
-    openVpnClient = client
-    client.start()
+    openVpnEngine = engine
+    engine.start()
   }
 
   private fun onFinalProxyReady(tunnelIp: String, finalPort: Int) {
@@ -243,8 +263,8 @@ class OpenVpnSocksService : Service() {
     socks5Server = null
     runCatching { netStack?.stop() }
     netStack = null
-    runCatching { openVpnClient?.stop() }
-    openVpnClient = null
+    runCatching { openVpnEngine?.stop() }
+    openVpnEngine = null
   }
 
   private fun startForegroundCompat(text: String) {

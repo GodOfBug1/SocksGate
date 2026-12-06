@@ -1,0 +1,489 @@
+package com.example.firstandroidapp.vpn
+
+import android.content.Context
+import android.net.LocalServerSocket
+import android.net.LocalSocket
+import android.net.LocalSocketAddress
+import android.system.Os
+import android.system.OsConstants
+import com.example.firstandroidapp.data.LogLevel
+import com.example.firstandroidapp.data.LogStore
+import java.io.File
+import java.io.FileDescriptor
+import java.io.IOException
+import java.io.OutputStream
+import java.util.LinkedList
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class TunnelConfig(
+  val localIp: String,
+  val prefixLength: Int = 24,
+  val dnsServers: List<String> = emptyList(),
+  val gateway: String? = null,
+  val mtu: Int = 1400,
+)
+
+class IcsOpenVpnEngine(
+  private val context: Context,
+  private val rawConfig: String,
+  private val username: String,
+  private val password: String,
+  private val onStageUpdate: (String) -> Unit,
+  private val onTunnelReady: (TunnelConfig, sendIpPacket: (ByteArray) -> Unit) -> ((ByteArray) -> Unit),
+  private val onDisconnected: (String?) -> Unit,
+) {
+  private val running = AtomicBoolean(false)
+  private val stoppedManually = AtomicBoolean(false)
+
+  private var process: Process? = null
+  private var serverSocket: LocalServerSocket? = null
+  private var serverLocalSocket: LocalSocket? = null
+  private var mgmtSocket: LocalSocket? = null
+  private var mgmtOut: OutputStream? = null
+  private var fdLocal: FileDescriptor? = null
+  private val tunWriteLock = Any()
+
+  private val fdQueue = LinkedList<FileDescriptor>()
+  private var tunnelIp: String = "10.8.0.2"
+  private var tunnelMtu: Int = 1400
+  private val dnsServers = mutableListOf<String>()
+
+  private var mgmtThread: Thread? = null
+  private var stdoutThread: Thread? = null
+  private var tunReaderThread: Thread? = null
+
+  private val cacheConfigFile = File(context.cacheDir, "runtime_profile.ovpn")
+  private val mgmtSocketFile = File(context.cacheDir, "ovpn_mgmtsocket")
+
+  fun start() {
+    if (!running.compareAndSet(false, true)) return
+    stoppedManually.set(false)
+
+    val nativeDir = File(context.applicationInfo.nativeLibraryDir)
+    val ovpnExec = File(nativeDir, "libovpnexec.so")
+    if (!ovpnExec.exists()) {
+      running.set(false)
+      onDisconnected("OpenVPN binary missing at ${ovpnExec.absolutePath}")
+      return
+    }
+    if (!ovpnExec.canExecute()) {
+      runCatching { ovpnExec.setExecutable(true, true) }
+    }
+
+    runCatching { mgmtSocketFile.delete() }
+    val localBind = LocalSocket()
+    try {
+      localBind.bind(
+        LocalSocketAddress(mgmtSocketFile.absolutePath, LocalSocketAddress.Namespace.FILESYSTEM)
+      )
+      serverLocalSocket = localBind
+      serverSocket = LocalServerSocket(localBind.fileDescriptor)
+    } catch (e: IOException) {
+      running.set(false)
+      runCatching { localBind.close() }
+      onDisconnected("Failed to open OpenVPN management socket: ${e.message}")
+      return
+    }
+
+    val sanitized = sanitizeConfig(rawConfig, mgmtSocketFile.absolutePath)
+    cacheConfigFile.writeText(sanitized)
+
+    val worker = Thread(::runEngine, "IcsOpenVPN-Mgmt").apply { isDaemon = true }
+    mgmtThread = worker
+    worker.start()
+
+    try {
+      val pb = ProcessBuilder(
+        ovpnExec.absolutePath,
+        "--config",
+        cacheConfigFile.absolutePath,
+      )
+      val existingLd = pb.environment()["LD_LIBRARY_PATH"]
+      pb.environment()["LD_LIBRARY_PATH"] = if (existingLd.isNullOrBlank()) {
+        nativeDir.absolutePath
+      } else {
+        "${nativeDir.absolutePath}:$existingLd"
+      }
+      pb.environment()["TMPDIR"] = context.cacheDir.absolutePath
+      pb.redirectErrorStream(true)
+
+      LogStore.i(TAG, "Launching ics-openvpn (libovpnexec.so)")
+      val proc = pb.start()
+      process = proc
+
+      val outThread = Thread {
+        try {
+          proc.inputStream.bufferedReader().useLines { lines ->
+            lines.forEach { line ->
+              if (line.isNotBlank()) {
+                LogStore.d(TAG, line)
+              }
+            }
+          }
+        } catch (_: Exception) {
+          // Process stream closed
+        }
+      }.apply {
+        isDaemon = true
+        name = "IcsOpenVPN-Stdout"
+      }
+      stdoutThread = outThread
+      outThread.start()
+    } catch (e: Exception) {
+      stop()
+      onDisconnected("Failed to launch OpenVPN binary: ${e.message}")
+    }
+  }
+
+  fun stop() {
+    stoppedManually.set(true)
+    if (!running.compareAndSet(true, false)) return
+    sendMgmtCommand("signal SIGINT\n")
+    cleanupResources()
+  }
+
+  private fun runEngine() {
+    var disconnectError: String? = null
+    try {
+      val server = serverSocket ?: throw IOException("Management server socket closed")
+      val sock = server.accept()
+      mgmtSocket = sock
+      mgmtOut = sock.outputStream
+      runCatching { server.close() }
+      runCatching { serverLocalSocket?.close() }
+      serverSocket = null
+      serverLocalSocket = null
+
+      sendMgmtCommand("version 3\n")
+
+      val inp = sock.inputStream
+      val buffer = ByteArray(4096)
+      var pending = ""
+
+      while (running.get()) {
+        val read = inp.read(buffer)
+        if (read == -1) break
+
+        val ancFds = runCatching { sock.ancillaryFileDescriptors }.getOrNull()
+        if (ancFds != null) {
+          fdQueue.addAll(ancFds)
+        }
+
+        pending += String(buffer, 0, read, Charsets.UTF_8)
+        while (pending.contains('\n')) {
+          val idx = pending.indexOf('\n')
+          val line = pending.substring(0, idx).trimEnd('\r')
+          pending = pending.substring(idx + 1)
+          val fatalError = handleManagementLine(line)
+          if (fatalError != null) {
+            disconnectError = fatalError
+            running.set(false)
+            break
+          }
+        }
+      }
+    } catch (e: Exception) {
+      if (running.get() && !stoppedManually.get()) {
+        disconnectError = e.message ?: e::class.java.simpleName
+        LogStore.e(TAG, "Management loop error: $disconnectError")
+      }
+    } finally {
+      val wasManual = stoppedManually.get()
+      running.set(false)
+      cleanupResources()
+      if (!wasManual) {
+        val exitCode = runCatching { process?.waitFor() }.getOrNull()
+        val finalErr = disconnectError ?: if (exitCode != null && exitCode != 0) {
+          "OpenVPN exited with code $exitCode"
+        } else {
+          "OpenVPN disconnected"
+        }
+        onDisconnected(finalErr)
+      }
+    }
+  }
+
+  private fun handleManagementLine(line: String): String? {
+    if (line.isEmpty() || line.startsWith("SUCCESS:")) return null
+    if (line.startsWith("ERROR:")) {
+      val err = line.removePrefix("ERROR:").trim()
+      LogStore.e(TAG, "MGMT ERROR: $err")
+      return null
+    }
+    if (line.startsWith("PROTECTFD: ")) {
+      fdQueue.pollFirst()?.let { runCatching { Os.close(it) } }
+      return null
+    }
+    if (!line.startsWith(">") || !line.contains(":")) {
+      return null
+    }
+
+    val colon = line.indexOf(':')
+    val cmd = line.substring(1, colon)
+    val arg = line.substring(colon + 1)
+
+    when (cmd) {
+      "INFO", "BYTECOUNT", "INFOMSG" -> Unit
+      "HOLD" -> {
+        val waitSecs = arg.substringAfter(':', "0").toIntOrNull() ?: 0
+        if (waitSecs > 1) {
+          onStageUpdate("Waiting ${waitSecs}s before retry...")
+          runCatching { Thread.sleep((waitSecs * 1000L).coerceAtMost(2_000L)) }
+        }
+        sendMgmtCommand("state on\n")
+        sendMgmtCommand("log on all\n")
+        sendMgmtCommand("bytecount 2\n")
+        sendMgmtCommand("hold release\n")
+      }
+      "STATE" -> {
+        val parts = arg.split(',', limit = 3)
+        val stateName = parts.getOrNull(1).orEmpty()
+        val stage = when (stateName) {
+          "RESOLVE" -> "Resolving OpenVPN server..."
+          "TCP_CONNECT" -> "Connecting TCP to OpenVPN..."
+          "WAIT" -> "Waiting for OpenVPN server..."
+          "AUTH" -> "Authenticating with OpenVPN..."
+          "GET_CONFIG" -> "Fetching OpenVPN tunnel config..."
+          "ASSIGN_IP" -> "Configuring OpenVPN tunnel..."
+          "CONNECTED" -> "OpenVPN tunnel established"
+          "RECONNECTING" -> "Reconnecting to OpenVPN..."
+          else -> null
+        }
+        if (stage != null) {
+          onStageUpdate(stage)
+        }
+      }
+      "LOG" -> {
+        val parts = arg.split(',', limit = 4)
+        if (parts.size == 4) {
+          val level = when (parts[1]) {
+            "F", "N" -> LogLevel.ERROR
+            "W" -> LogLevel.WARN
+            "D" -> LogLevel.DEBUG
+            else -> LogLevel.INFO
+          }
+          val msg = parts[3]
+          if (!msg.startsWith("MANAGEMENT: CMD")) {
+            LogStore.append(level, TAG, msg)
+          }
+        }
+      }
+      "PASSWORD" -> {
+        if (arg.startsWith("Verification Failed", ignoreCase = true)) {
+          LogStore.e(TAG, "OpenVPN authentication failed (AUTH_FAILED)")
+          return "Authentication failed (AUTH_FAILED)"
+        }
+        if (arg.startsWith("Need", ignoreCase = true)) {
+          val p1 = arg.indexOf('\'')
+          val p2 = arg.indexOf('\'', p1 + 1)
+          val authType = if (p1 >= 0 && p2 > p1) arg.substring(p1 + 1, p2) else "Auth"
+          if (authType == "Auth") {
+            sendMgmtCommand("username \"Auth\" \"${escapeMgmtString(username)}\"\n")
+            sendMgmtCommand("password \"Auth\" \"${escapeMgmtString(password)}\"\n")
+          } else {
+            sendMgmtCommand("password \"${escapeMgmtString(authType)}\" \"${escapeMgmtString(password)}\"\n")
+          }
+        }
+      }
+      "NEED-OK" -> {
+        val p1 = arg.indexOf('\'')
+        val p2 = arg.indexOf('\'', p1 + 1)
+        if (p1 < 0 || p2 <= p1) return null
+        val needed = arg.substring(p1 + 1, p2)
+        val extra = arg.substringAfter(':', "").trim()
+        when (needed) {
+          "PROTECTFD" -> {
+            fdQueue.pollFirst()?.let { runCatching { Os.close(it) } }
+            sendMgmtCommand("needok 'PROTECTFD' ok\n")
+          }
+          "IFCONFIG" -> {
+            val tokens = extra.split(' ').filter { it.isNotEmpty() }
+            if (tokens.isNotEmpty()) tunnelIp = tokens[0]
+            if (tokens.size >= 3) tunnelMtu = tokens[2].toIntOrNull() ?: tunnelMtu
+            sendMgmtCommand("needok 'IFCONFIG' ok\n")
+          }
+          "DNSSERVER", "DNS6SERVER" -> {
+            if (needed == "DNSSERVER" && extra.isNotBlank()) {
+              dnsServers.add(extra)
+            }
+            sendMgmtCommand("needok '$needed' ok\n")
+          }
+          "OPENTUN" -> {
+            if (!openUserspaceTunAndSendFd()) {
+              sendMgmtCommand("needok 'OPENTUN' cancel\n")
+              return "Failed to create OpenVPN userspace socket pair"
+            }
+          }
+          else -> {
+            sendMgmtCommand("needok '$needed' ok\n")
+          }
+        }
+      }
+    }
+    return null
+  }
+
+  private fun openUserspaceTunAndSendFd(): Boolean {
+    val sock = mgmtSocket ?: return false
+    val fdForOpenVpn = FileDescriptor()
+    val fdForApp = FileDescriptor()
+    return try {
+      Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, fdForOpenVpn, fdForApp)
+      runCatching {
+        Os.setsockoptInt(fdForApp, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, 512 * 1024)
+        Os.setsockoptInt(fdForApp, OsConstants.SOL_SOCKET, OsConstants.SO_SNDBUF, 512 * 1024)
+        Os.setsockoptInt(fdForOpenVpn, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, 512 * 1024)
+        Os.setsockoptInt(fdForOpenVpn, OsConstants.SOL_SOCKET, OsConstants.SO_SNDBUF, 512 * 1024)
+      }
+
+      sock.setFileDescriptorsForSend(arrayOf(fdForOpenVpn))
+      sendMgmtCommand("needok 'OPENTUN' ok\n")
+      sock.setFileDescriptorsForSend(null)
+      runCatching { Os.close(fdForOpenVpn) }
+
+      fdLocal = fdForApp
+
+      val cfg = TunnelConfig(
+        localIp = tunnelIp,
+        prefixLength = 24,
+        dnsServers = dnsServers.ifEmpty { listOf("1.1.1.1", "8.8.8.8") },
+        mtu = tunnelMtu,
+      )
+      val onInboundIpPacket = onTunnelReady(cfg) { ipPacket ->
+        if (!running.get()) return@onTunnelReady
+        val activeFd = fdLocal ?: return@onTunnelReady
+        synchronized(tunWriteLock) {
+          runCatching { Os.write(activeFd, ipPacket, 0, ipPacket.size) }
+        }
+      }
+
+      val reader = Thread {
+        val buf = ByteArray(32 * 1024)
+        while (running.get()) {
+          val n = try {
+            Os.read(fdForApp, buf, 0, buf.size)
+          } catch (_: Exception) {
+            break
+          }
+          if (n <= 0) break
+          onInboundIpPacket(buf.copyOfRange(0, n))
+        }
+      }.apply {
+        isDaemon = true
+        name = "IcsOpenVPN-TunRead"
+      }
+      tunReaderThread = reader
+      reader.start()
+      true
+    } catch (e: Exception) {
+      LogStore.e(TAG, "OPENTUN socketpair failed: ${e.message}")
+      runCatching { Os.close(fdForOpenVpn) }
+      runCatching { Os.close(fdForApp) }
+      false
+    }
+  }
+
+  private fun sendMgmtCommand(cmd: String) {
+    val out = mgmtOut ?: return
+    synchronized(out) {
+      runCatching {
+        out.write(cmd.toByteArray(Charsets.UTF_8))
+        out.flush()
+      }
+    }
+  }
+
+  private fun cleanupResources() {
+    fdLocal?.let { runCatching { Os.close(it) } }
+    fdLocal = null
+    while (fdQueue.isNotEmpty()) {
+      fdQueue.pollFirst()?.let { runCatching { Os.close(it) } }
+    }
+    runCatching { mgmtSocket?.close() }
+    mgmtSocket = null
+    mgmtOut = null
+    runCatching { serverSocket?.close() }
+    serverSocket = null
+    runCatching { serverLocalSocket?.close() }
+    serverLocalSocket = null
+    runCatching {
+      process?.destroy()
+      Thread.sleep(100)
+      if (process?.isAlive == true) {
+        process?.destroyForcibly()
+      }
+    }
+    runCatching { tunReaderThread?.interrupt() }
+    runCatching { stdoutThread?.interrupt() }
+    runCatching { cacheConfigFile.delete() }
+    runCatching { mgmtSocketFile.delete() }
+  }
+
+  companion object {
+    private const val TAG = "OpenVPN"
+
+    private val stripDirectives = setOf(
+      "management",
+      "management-client",
+      "management-hold",
+      "management-query-passwords",
+      "management-query-proxy",
+      "daemon",
+      "user",
+      "group",
+      "chroot",
+      "log",
+      "log-append",
+      "ifconfig-noexec",
+      "route-noexec",
+      "machine-readable-output",
+      "allow-recursive-routing",
+    )
+
+    fun sanitizeConfig(rawConfig: String, mgmtSocketPath: String): String {
+      val lines = rawConfig.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+      val out = StringBuilder()
+      var insideXml = false
+
+      for (line in lines) {
+        val trimmed = line.trim()
+        if (trimmed.startsWith("<") && trimmed.endsWith(">") && !trimmed.startsWith("</")) {
+          insideXml = true
+          out.append(line).append('\n')
+          continue
+        }
+        if (trimmed.startsWith("</") && trimmed.endsWith(">")) {
+          insideXml = false
+          out.append(line).append('\n')
+          continue
+        }
+        if (insideXml) {
+          out.append(line).append('\n')
+          continue
+        }
+
+        val tokens = trimmed.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val first = tokens.firstOrNull()?.lowercase().orEmpty()
+        when {
+          first in stripDirectives -> Unit
+          first == "auth-user-pass" -> out.append("auth-user-pass\n")
+          else -> out.append(line).append('\n')
+        }
+      }
+
+      out.append("\n# Managed by OpenVPN SOCKS5\n")
+      out.append("management ").append(mgmtSocketPath).append(" unix\n")
+      out.append("management-client\n")
+      out.append("management-query-passwords\n")
+      out.append("management-hold\n")
+      out.append("machine-readable-output\n")
+      out.append("allow-recursive-routing\n")
+      out.append("ifconfig-noexec\n")
+      out.append("route-noexec\n")
+      return out.toString()
+    }
+
+    private fun escapeMgmtString(value: String): String =
+      value.replace("\\", "\\\\").replace("\"", "\\\"")
+  }
+}

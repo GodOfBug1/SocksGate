@@ -149,6 +149,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     LogStore.i("Config", "Deleted profile '$name'")
   }
 
+  fun editProfileConfig(
+    profileId: String,
+    newName: String,
+    newHost: String,
+    portText: String,
+    newProtocol: String,
+    newCipher: String,
+    rawOverride: String?,
+  ): String? {
+    if (newName.trim().isEmpty()) return "Profile name cannot be empty"
+    if (rawOverride == null) {
+      if (newHost.trim().isEmpty()) return "Remote host cannot be empty"
+      val port = portText.trim().toIntOrNull()
+      if (port == null || port !in 1..65535) return "Port must be between 1 and 65535"
+      repository.updateProfileConfig(
+        profileId = profileId,
+        newName = newName,
+        newHost = newHost,
+        newPort = port,
+        newProtocol = newProtocol,
+        newCipher = newCipher,
+        rawOverride = null,
+      ).onFailure { return it.message ?: "Failed to update config" }
+    } else {
+      val port = portText.trim().toIntOrNull() ?: 1194
+      repository.updateProfileConfig(
+        profileId = profileId,
+        newName = newName,
+        newHost = newHost,
+        newPort = port,
+        newProtocol = newProtocol,
+        newCipher = newCipher,
+        rawOverride = rawOverride,
+      ).onFailure { return it.message ?: "Invalid raw OpenVPN config" }
+    }
+    LogStore.i("Config", "Updated config '${newName.trim()}'")
+    _uiMessage.value = "Updated '${newName.trim()}'"
+    return null
+  }
+
   fun saveProxySettings(address: String, portText: String, checkUrlText: String): String? {
     val trimmedAddr = address.trim()
     if (trimmedAddr.isEmpty()) {

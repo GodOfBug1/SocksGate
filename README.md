@@ -8,11 +8,12 @@ Designed so you can keep **Proxy Mode** enabled without creating an Android `Vpn
 
 ## Features
 
+- **OpenVPN Core (`schwabe/ics-openvpn` v0.7.69)**: Uses the official OpenVPN 2.6 native binaries (`libovpnexec.so` + `libopenvpn.so`) with management-socket IPC and Unix socketpair bridging so diverse `.ovpn` configs (TLS-auth/TLS-crypt, compression, custom ciphers, TCP/UDP, certificates) work reliably.
 - **Local SOCKS5 Proxy (Proxy Mode)**: Exposes the OpenVPN tunnel via an in-process userspace IPv4/TCP/UDP-DNS stack (`UserspaceNetStack`) and RFC 1928 SOCKS5 server without acquiring Android's `VpnService`.
 - **Optional VPN Mode**: Switch between **Proxy Mode (Chainable SOCKS5)** and **VPN Mode (Device-wide)** directly from the Home screen.
-- **Aether Core Chaining (`CluvexStudio/Aether` v2.4.0)**: Optionally chain Cloudflare WARP (MASQUE over HTTP/2 or HTTP/3, `--mim`, `--gool`, `--wg`) on top of the OpenVPN tunnel (`OpenVPN → Aether → SOCKS5`).
+- **Aether Core Chaining (`CluvexStudio/Aether` v2.4.0)**: Optionally chain Cloudflare WARP (MASQUE over HTTP/2 or HTTP/3, `--mim`, `--gool`, `--wg`) on top of the OpenVPN tunnel (`OpenVPN → Aether → SOCKS5`). Default scan mode is `turbo` with MASQUE SNI `check-host.net`.
 - **Aether Settings & WARP Keypair Generator**: Dedicated drawer page to generate ECDSA P-256 WARP MASQUE keys, register a WARP device identity, and configure Aether flags (`--scan`, `--noize`, `--masque-sni`, `--peer`, `--ech`, `--fragment`, `--api-address`, `--api-host`, etc.).
-- **Profile Management**: Import `.ovpn` files, prompt for username/password with an option to save credentials for future connections, manage multiple imported configs, and inspect live logs.
+- **Profile Management**: Import `.ovpn` files, edit config parameters (name, host, port, protocol, cipher, or raw config), delete with confirmation prompt, prompt for username/password with an option to save credentials, and inspect live logs from the bottom menu item.
 - **Connection Latency Check**: Probe connectivity through the active SOCKS5 proxy (default `https://cp.cloudflare.com`, customizable in Settings) and display round-trip latency in `ms`.
 
 ---
@@ -48,8 +49,8 @@ Device Apps ──▶ TunnelVpnService (VpnService + Tun2SocksBridge) ──▶ 
   - `MainActivity.kt` & `Navigation.kt` — App entry point, Material 3 `ModalNavigationDrawer` menu, and permission handling
   - `data/` — `AppModels.kt`, `OvpnParser.kt`, `ConfigRepository.kt`, `LogStore.kt`, `WarpKeyGenerator.kt`
   - `ui/` — `MainViewModel.kt`, `main/HomeScreen.kt`, `aether/AetherSettingsScreen.kt`, `logs/LogsScreen.kt`, `settings/SettingsScreen.kt`
-  - `vpn/` — `OpenVpnSocksService.kt`, `OpenVpnProtocolClient.kt`, `UserspaceNetStack.kt`, `Socks5ProxyServer.kt`, `AetherProcessManager.kt`, `ConnectivityChecker.kt`, `TunnelVpnService.kt`, `Tun2SocksBridge.kt`
-- `app/src/main/jniLibs/` — Bundled `libaether.so` (`arm64-v8a`, `x86_64`)
+  - `vpn/` — `OpenVpnSocksService.kt`, `IcsOpenVpnEngine.kt`, `UserspaceNetStack.kt`, `Socks5ProxyServer.kt`, `AetherProcessManager.kt`, `ConnectivityChecker.kt`, `TunnelVpnService.kt`, `Tun2SocksBridge.kt`
+- `app/src/main/jniLibs/` — Bundled `libovpnexec.so`, `libopenvpn.so` (`schwabe/ics-openvpn` v0.7.69), and `libaether.so` (`CluvexStudio/Aether` v2.4.0) for `arm64-v8a` & `x86_64`
 
 ---
 

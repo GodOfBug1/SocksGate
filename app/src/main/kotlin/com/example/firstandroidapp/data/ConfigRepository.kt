@@ -127,6 +127,99 @@ class ConfigRepository(context: Context) {
     }
   }
 
+  fun updateProfileConfig(
+    profileId: String,
+    newName: String,
+    newHost: String,
+    newPort: Int,
+    newProtocol: String,
+    newCipher: String,
+    rawOverride: String? = null,
+  ): Result<OvpnProfile> {
+    val existing = _profiles.value.firstOrNull { it.id == profileId }
+      ?: return Result.failure(IllegalArgumentException("Profile not found"))
+    val file = File(ovpnDir, existing.configFileName)
+    val currentRaw = if (file.exists()) file.readText() else ""
+
+    val finalRaw = rawOverride?.takeIf { it.isNotBlank() } ?: rewriteOvpnDirectives(
+      rawContent = currentRaw,
+      host = newHost.trim(),
+      port = newPort,
+      protocol = newProtocol.lowercase(),
+      cipher = newCipher.trim().uppercase(),
+    )
+
+    val parsed = OvpnParser.parse(finalRaw).getOrElse { return Result.failure(it) }
+    file.writeText(finalRaw)
+
+    val updatedProfile = existing.copy(
+      name = newName.trim().ifEmpty { existing.name },
+      remoteHost = parsed.remoteHost,
+      remotePort = parsed.remotePort,
+      protocol = parsed.protocol,
+      cipher = parsed.cipher,
+      requiresAuth = parsed.requiresAuth,
+      hasTlsAuth = parsed.tlsAuthKey != null,
+      hasTlsCrypt = parsed.tlsCryptKey != null,
+    )
+    val updatedList = _profiles.value.map { if (it.id == profileId) updatedProfile else it }
+    _profiles.value = updatedList
+    saveProfiles(updatedList)
+    return Result.success(updatedProfile)
+  }
+
+  private fun rewriteOvpnDirectives(
+    rawContent: String,
+    host: String,
+    port: Int,
+    protocol: String,
+    cipher: String,
+  ): String {
+    val lines = rawContent.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    val out = mutableListOf<String>()
+    var replacedRemote = false
+    var replacedProto = false
+    var replacedCipher = false
+    var insideXml = false
+
+    for (line in lines) {
+      val trimmed = line.trim()
+      if (trimmed.startsWith("<") && trimmed.endsWith(">") && !trimmed.startsWith("</")) {
+        insideXml = true
+        out.add(line)
+        continue
+      }
+      if (trimmed.startsWith("</") && trimmed.endsWith(">")) {
+        insideXml = false
+        out.add(line)
+        continue
+      }
+      if (insideXml || trimmed.startsWith("#") || trimmed.startsWith(";")) {
+        out.add(line)
+        continue
+      }
+      val first = trimmed.split(Regex("\\s+")).firstOrNull()?.lowercase().orEmpty()
+      when {
+        first == "remote" && !replacedRemote -> {
+          out.add("remote $host $port")
+          replacedRemote = true
+        }
+        first == "proto" && !replacedProto -> {
+          out.add("proto $protocol")
+          replacedProto = true
+        }
+        (first == "data-ciphers" || first == "cipher") && cipher.isNotBlank() && !replacedCipher -> {
+          out.add(if (first == "data-ciphers") "data-ciphers $cipher" else "cipher $cipher")
+          replacedCipher = true
+        }
+        else -> out.add(line)
+      }
+    }
+    if (!replacedRemote) out.add(0, "remote $host $port")
+    if (!replacedProto) out.add(1, "proto $protocol")
+    return out.joinToString("\n")
+  }
+
   fun updateProxySettings(address: String, port: Int, checkUrl: String = _proxySettings.value.checkUrl) {
     val settings = _proxySettings.value.copy(
       listenAddress = address.trim(),
@@ -232,10 +325,10 @@ class ConfigRepository(context: Context) {
         enabled = obj.optBoolean("enabled", false),
         protocol = obj.optString("protocol", "masque"),
         useHttp2 = obj.optBoolean("useHttp2", true),
-        scanMode = obj.optString("scanMode", "balanced"),
+        scanMode = obj.optString("scanMode", "turbo"),
         noizeProfile = obj.optString("noizeProfile", "balanced"),
         peerEndpoint = obj.optString("peerEndpoint", ""),
-        masqueSni = obj.optString("masqueSni", "www.cloudflare.com"),
+        masqueSni = obj.optString("masqueSni", "check-host.net"),
         fragment = obj.optBoolean("fragment", false),
         echMode = obj.optString("echMode", ""),
         dnsServers = obj.optString("dnsServers", ""),
