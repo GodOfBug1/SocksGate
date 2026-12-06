@@ -19,9 +19,11 @@ data class OvpnProfile(
 
 data class ProxySettings(
   val listenAddress: String = "127.0.0.1",
-  val listenPort: Int = 1080,
+  val listenPort: Int = 10810,
   val checkUrl: String = "https://cp.cloudflare.com",
   val vpnMode: Boolean = false,
+  val username: String = "",
+  val password: String = "",
 )
 
 data class AetherSettings(
@@ -55,7 +57,7 @@ data class EngineStatus(
   val state: EngineState = EngineState.DISCONNECTED,
   val activeProfileId: String? = null,
   val activeProfileName: String? = null,
-  val socksEndpoint: String = "127.0.0.1:1080",
+  val socksEndpoint: String = "127.0.0.1:10810",
   val tunnelIp: String? = null,
   val activeConnections: Int = 0,
   val bytesIn: Long = 0L,

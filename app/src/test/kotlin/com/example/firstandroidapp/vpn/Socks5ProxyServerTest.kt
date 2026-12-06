@@ -1,5 +1,6 @@
 package com.example.firstandroidapp.vpn
 
+import com.example.firstandroidapp.data.ProxySettings
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -114,6 +115,128 @@ class Socks5ProxyServerTest {
         assertEquals(0x00, resp[1].toInt() and 0xFF)
 
         val payload = "hello-socks5-domain".toByteArray()
+        out.write(payload)
+        out.flush()
+        val echoed = ByteArray(payload.size)
+        inp.readFully(echoed)
+        assertArrayEquals(payload, echoed)
+      }
+    } finally {
+      proxy.stop()
+      echoServer.close()
+      echoExecutor.shutdownNow()
+      echoThread.interrupt()
+    }
+  }
+
+  @Test
+  fun defaultProxyPortIs10810() {
+    assertEquals(10810, ProxySettings().listenPort)
+  }
+
+  @Test
+  fun enforcesUsernamePasswordAuthentication() {
+    val echoServer = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+    val echoExecutor = Executors.newCachedThreadPool()
+    val echoThread = Thread {
+      while (!echoServer.isClosed) {
+        try {
+          val sock = echoServer.accept()
+          echoExecutor.execute {
+            sock.use { s ->
+              val buf = ByteArray(1024)
+              val inp = s.getInputStream()
+              val out = s.getOutputStream()
+              while (true) {
+                val n = inp.read(buf)
+                if (n <= 0) break
+                out.write(buf, 0, n)
+                out.flush()
+              }
+            }
+          }
+        } catch (_: Exception) {
+          break
+        }
+      }
+    }.apply { isDaemon = true; start() }
+
+    val proxy = Socks5ProxyServer(
+      listenAddress = "127.0.0.1",
+      listenPort = 0,
+      authUsername = "alice",
+      authPassword = "secret",
+      onTraffic = { _, _ -> },
+      onConnOpened = {},
+      onConnClosed = {},
+    )
+    proxy.start()
+
+    try {
+      // 1. Rejects NO_AUTH when credentials are configured
+      Socket("127.0.0.1", proxy.boundPort).use { client ->
+        val out = client.getOutputStream()
+        val inp = DataInputStream(client.getInputStream())
+        out.write(byteArrayOf(0x05, 0x01, 0x00))
+        out.flush()
+        val methodReply = ByteArray(2)
+        inp.readFully(methodReply)
+        assertArrayEquals(byteArrayOf(0x05, 0xFF.toByte()), methodReply)
+      }
+
+      // 2. Rejects wrong password
+      Socket("127.0.0.1", proxy.boundPort).use { client ->
+        val out = client.getOutputStream()
+        val inp = DataInputStream(client.getInputStream())
+        out.write(byteArrayOf(0x05, 0x01, 0x02))
+        out.flush()
+        val methodReply = ByteArray(2)
+        inp.readFully(methodReply)
+        assertArrayEquals(byteArrayOf(0x05, 0x02), methodReply)
+
+        val u = "alice".toByteArray()
+        val p = "wrong".toByteArray()
+        out.write(byteArrayOf(0x01, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p)
+        out.flush()
+        val authReply = ByteArray(2)
+        inp.readFully(authReply)
+        assertArrayEquals(byteArrayOf(0x01, 0x01), authReply)
+      }
+
+      // 3. Accepts valid username/password and relays traffic
+      Socket("127.0.0.1", proxy.boundPort).use { client ->
+        val out = client.getOutputStream()
+        val inp = DataInputStream(client.getInputStream())
+        out.write(byteArrayOf(0x05, 0x01, 0x02))
+        out.flush()
+        val methodReply = ByteArray(2)
+        inp.readFully(methodReply)
+        assertArrayEquals(byteArrayOf(0x05, 0x02), methodReply)
+
+        val u = "alice".toByteArray()
+        val p = "secret".toByteArray()
+        out.write(byteArrayOf(0x01, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p)
+        out.flush()
+        val authReply = ByteArray(2)
+        inp.readFully(authReply)
+        assertArrayEquals(byteArrayOf(0x01, 0x00), authReply)
+
+        val port = echoServer.localPort
+        out.write(
+          byteArrayOf(
+            0x05, 0x01, 0x00, 0x01,
+            127, 0, 0, 1,
+            ((port ushr 8) and 0xFF).toByte(),
+            (port and 0xFF).toByte(),
+          )
+        )
+        out.flush()
+
+        val resp = ByteArray(10)
+        inp.readFully(resp)
+        assertEquals(0x00, resp[1].toInt() and 0xFF)
+
+        val payload = "hello-auth-socks5".toByteArray()
         out.write(payload)
         out.flush()
         val echoed = ByteArray(payload.size)

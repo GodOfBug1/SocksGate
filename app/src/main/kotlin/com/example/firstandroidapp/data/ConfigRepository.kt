@@ -220,17 +220,28 @@ class ConfigRepository(context: Context) {
     return out.joinToString("\n")
   }
 
-  fun updateProxySettings(address: String, port: Int, checkUrl: String = _proxySettings.value.checkUrl) {
+  fun updateProxySettings(
+    address: String,
+    port: Int,
+    checkUrl: String = _proxySettings.value.checkUrl,
+    username: String = _proxySettings.value.username,
+    password: String = _proxySettings.value.password,
+  ) {
+    val cleanUsername = username.trim()
     val settings = _proxySettings.value.copy(
       listenAddress = address.trim(),
       listenPort = port,
       checkUrl = checkUrl.trim().ifEmpty { DEFAULT_CHECK_URL },
+      username = cleanUsername,
+      password = password,
     )
     _proxySettings.value = settings
     prefs.edit()
       .putString(KEY_LISTEN_ADDRESS, settings.listenAddress)
       .putInt(KEY_LISTEN_PORT, settings.listenPort)
       .putString(KEY_CHECK_URL, settings.checkUrl)
+      .putString(KEY_SOCKS_USERNAME, settings.username)
+      .putString(KEY_SOCKS_PASSWORD, settings.password)
       .apply()
   }
 
@@ -306,14 +317,18 @@ class ConfigRepository(context: Context) {
 
   private fun loadProxySettings(): ProxySettings {
     val addr = prefs.getString(KEY_LISTEN_ADDRESS, "127.0.0.1") ?: "127.0.0.1"
-    val port = prefs.getInt(KEY_LISTEN_PORT, 1080)
+    val port = prefs.getInt(KEY_LISTEN_PORT, 10810)
     val checkUrl = prefs.getString(KEY_CHECK_URL, DEFAULT_CHECK_URL) ?: DEFAULT_CHECK_URL
     val vpnMode = prefs.getBoolean(KEY_VPN_MODE, false)
+    val username = prefs.getString(KEY_SOCKS_USERNAME, "") ?: ""
+    val password = prefs.getString(KEY_SOCKS_PASSWORD, "") ?: ""
     return ProxySettings(
       listenAddress = addr,
       listenPort = port,
       checkUrl = checkUrl,
       vpnMode = vpnMode,
+      username = username,
+      password = password,
     )
   }
 
@@ -371,6 +386,8 @@ class ConfigRepository(context: Context) {
     private const val KEY_LISTEN_PORT = "listen_port"
     private const val KEY_CHECK_URL = "check_url"
     private const val KEY_VPN_MODE = "vpn_mode"
+    private const val KEY_SOCKS_USERNAME = "socks_username"
+    private const val KEY_SOCKS_PASSWORD = "socks_password"
     private const val KEY_AETHER_JSON = "aether_settings_json"
     private const val DEFAULT_CHECK_URL = "https://cp.cloudflare.com"
   }

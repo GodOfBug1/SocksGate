@@ -189,7 +189,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     return null
   }
 
-  fun saveProxySettings(address: String, portText: String, checkUrlText: String): String? {
+  fun saveProxySettings(
+    address: String,
+    portText: String,
+    checkUrlText: String,
+    username: String,
+    password: String,
+  ): String? {
     val trimmedAddr = address.trim()
     if (trimmedAddr.isEmpty()) {
       return "Listening address cannot be empty"
@@ -210,9 +216,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     if (!validUrl) {
       return "Check URL must be a valid http:// or https:// URL"
     }
-    repository.updateProxySettings(trimmedAddr, port, trimmedUrl)
+    val trimmedUser = username.trim()
+    if (trimmedUser.isEmpty() != password.isEmpty()) {
+      return "Enter both SOCKS5 username and password, or leave both blank to disable authentication"
+    }
+    if (trimmedUser.toByteArray(Charsets.UTF_8).size > 255) {
+      return "SOCKS5 username must be at most 255 bytes"
+    }
+    if (password.toByteArray(Charsets.UTF_8).size > 255) {
+      return "SOCKS5 password must be at most 255 bytes"
+    }
+    repository.updateProxySettings(trimmedAddr, port, trimmedUrl, trimmedUser, password)
     EngineStateHolder.update { it.copy(socksEndpoint = "$trimmedAddr:$port") }
-    LogStore.i("Settings", "Updated SOCKS5 listen endpoint to $trimmedAddr:$port, checkUrl=$trimmedUrl")
+    val authStatus = if (trimmedUser.isNotEmpty()) "auth=enabled ($trimmedUser)" else "auth=disabled"
+    LogStore.i("Settings", "Updated SOCKS5 listen endpoint to $trimmedAddr:$port ($authStatus), checkUrl=$trimmedUrl")
     return null
   }
 
@@ -269,12 +286,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     if (lastColon <= 0) return
     val host = endpoint.substring(0, lastColon)
     val port = endpoint.substring(lastColon + 1).toIntOrNull() ?: return
-    val checkUrl = proxySettings.value.checkUrl
+    val settings = proxySettings.value
+    val checkUrl = settings.checkUrl
 
     _isCheckingConnection.value = true
     _connectionCheckResult.value = null
     viewModelScope.launch(Dispatchers.IO) {
-      val res = ConnectivityChecker.checkViaSocks5(host, port, checkUrl)
+      val res = ConnectivityChecker.checkViaSocks5(
+        proxyHost = host,
+        proxyPort = port,
+        urlString = checkUrl,
+        username = settings.username,
+        password = settings.password,
+      )
       _connectionCheckResult.value = res
       _isCheckingConnection.value = false
     }

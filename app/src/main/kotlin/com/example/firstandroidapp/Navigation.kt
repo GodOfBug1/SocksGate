@@ -126,6 +126,8 @@ fun MainNavigation(
           password = creds?.second ?: "",
           listenAddress = proxySettings.listenAddress,
           listenPort = proxySettings.listenPort,
+          socksUsername = proxySettings.username,
+          socksPassword = proxySettings.password,
           vpnMode = proxySettings.vpnMode,
           aetherEnabled = aetherSettings.enabled,
         )

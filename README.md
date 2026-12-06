@@ -18,7 +18,7 @@ Repository: [https://github.com/GodOfBug1/SocksGate](https://github.com/GodOfBug
   - **Home** — `SocksGate Engine` card with 3-state status (`Disconnected`, `Connecting`, `Connected`), stage indicator, Proxy Mode / VPN Mode & Aether toggles, Start/Stop button, connection latency check (`https://cp.cloudflare.com`, customizable in Settings), and active profile summary.
   - **OpenVPN Configs** — Import `.ovpn` files, select active profile, edit config fields or raw `.ovpn` text, manage saved credentials, and delete with confirmation.
   - **Aether Settings** — Generate ECDSA P-256 WARP MASQUE keypairs, register a WARP device identity, and configure Aether CLI options (`--scan`, `--noize`, `--masque-sni`, `--peer`, `--ech`, `--fragment`, `--api-address`, `--api-host`, etc.).
-  - **Settings** — Configure SOCKS5 listen address, port, and connection check URL.
+  - **Settings** — Configure SOCKS5 listen address, port (default `10810`), optional username/password authentication (RFC 1929), and connection check URL.
   - **About** — App overview, GitHub link, open-source credits, GPL-3.0 license info, and app version.
   - **Logs** — Live engine logs anchored at the bottom of the drawer with copy and clear actions.
 - **Brand Theme**: Custom Navy (`#073364`) and Orange (`#FD8828`) Material 3 light & dark palette matching the SocksGate icon.
@@ -29,7 +29,7 @@ Repository: [https://github.com/GodOfBug1/SocksGate](https://github.com/GodOfBug
 
 ### Proxy Mode (Default — No `VpnService`)
 ```text
-Other VPN App / Client ──▶ Socks5ProxyServer (127.0.0.1:1080)
+Other VPN App / Client ──▶ Socks5ProxyServer (127.0.0.1:10810)
                                  │
                     ┌────────────┴────────────┐
                     │ (Aether OFF)            │ (Aether ON)
