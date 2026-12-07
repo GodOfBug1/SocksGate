@@ -121,6 +121,9 @@ class AetherProcessManager(private val context: Context) {
                 }
               }
               when {
+                lower.contains("cdn fronting scan") || lower.contains("unexpected status code: 400") -> {
+                  onStageUpdate("Aether: Psiphon scanning CDN edges...")
+                }
                 lower.contains("psiphon reached a server") -> {
                   onStageUpdate("Aether: Psiphon connected...")
                 }
@@ -411,6 +414,9 @@ class AetherProcessManager(private val context: Context) {
       }
       if (settings.psiphonCdnSni.isNotBlank()) {
         args += listOf("--psiphon-cdn-sni", settings.psiphonCdnSni.trim())
+      }
+      if (settings.psiphonCdnSets.isNotBlank()) {
+        args += listOf("--psiphon-cdn-sets", settings.psiphonCdnSets.trim())
       }
     }
 

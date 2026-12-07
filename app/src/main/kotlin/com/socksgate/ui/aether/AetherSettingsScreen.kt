@@ -72,6 +72,7 @@ fun AetherSettingsScreen(
   var psiphonHttpBind by remember(settings.psiphonHttpBind) { mutableStateOf(settings.psiphonHttpBind) }
   var psiphonCdnIps by remember(settings.psiphonCdnIps) { mutableStateOf(settings.psiphonCdnIps) }
   var psiphonCdnSni by remember(settings.psiphonCdnSni) { mutableStateOf(settings.psiphonCdnSni) }
+  var psiphonCdnSets by remember(settings.psiphonCdnSets) { mutableStateOf(settings.psiphonCdnSets) }
   var psiphonConfigJson by remember(settings.psiphonConfigJson) { mutableStateOf(settings.psiphonConfigJson) }
 
   var showPrivateKey by remember { mutableStateOf(false) }
@@ -400,6 +401,49 @@ fun AetherSettingsScreen(
               )
             }
           }
+          if (psiphonShape == "cdn") {
+            Text(
+              text = "Note: 'auto' is recommended when chaining behind OpenVPN/WARP. 'cdn' scans fronted CDN edges (HTTP 400 warnings occur on mismatched edges); select specific CDN Edge Sets or custom edge IPs/SNI below to narrow the scan.",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+
+          val selectedSets = psiphonCdnSets
+            .split(',', ' ', '\t', '\n', '\r', ';')
+            .map { it.trim().lowercase() }
+            .filter { it.isNotEmpty() }
+            .toSet()
+          val availableCdnSets = listOf(
+            "cloudflare",
+            "fastly",
+            "cloudfront",
+            "psiphon-akamai",
+            "psiphon-bunny",
+            "vercel",
+            "github",
+            "curated-fronting",
+            "legacy-android-overrides",
+          )
+          Text("CDN Edge Sets (--psiphon-cdn-sets, optional)", style = MaterialTheme.typography.labelLarge)
+          Text(
+            text = "Leave all unselected to scan all built-in CDN edge lists.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            availableCdnSets.forEach { setName ->
+              val isSelected = selectedSets.contains(setName)
+              FilterChip(
+                selected = isSelected,
+                onClick = {
+                  val next = if (isSelected) selectedSets - setName else selectedSets + setName
+                  psiphonCdnSets = availableCdnSets.filter { next.contains(it) }.joinToString(",")
+                },
+                label = { Text(setName) },
+              )
+            }
+          }
 
           OutlinedTextField(
             value = psiphonRegion,
@@ -493,6 +537,7 @@ fun AetherSettingsScreen(
             psiphonConfigJson = psiphonConfigJson.trim(),
             psiphonCdnIps = psiphonCdnIps.trim(),
             psiphonCdnSni = psiphonCdnSni.trim(),
+            psiphonCdnSets = psiphonCdnSets.trim(),
           )
         )
       },

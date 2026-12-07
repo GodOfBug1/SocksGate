@@ -34,20 +34,19 @@ class IcsOpenVpnEngine(
   private val username: String,
   private val password: String,
   private val onStageUpdate: (String) -> Unit,
-  private val onTunnelReady: (TunnelConfig, sendIpPacket: (ByteArray) -> Unit) -> ((ByteArray) -> Unit),
+  private val onTunnelFdReady: (TunnelConfig, FileDescriptor) -> Unit,
   private val onDisconnected: (String?) -> Unit,
 ) {
   private val running = AtomicBoolean(false)
   private val stoppedManually = AtomicBoolean(false)
   private val mgmtConnected = AtomicBoolean(false)
+  private val hasOpenedTun = AtomicBoolean(false)
 
   private var process: Process? = null
   private var serverSocket: LocalServerSocket? = null
   private var serverLocalSocket: LocalSocket? = null
   private var mgmtSocket: LocalSocket? = null
   private var mgmtOut: OutputStream? = null
-  private var fdLocal: FileDescriptor? = null
-  private val tunWriteLock = Any()
 
   private val fdQueue = LinkedList<FileDescriptor>()
   private var tunnelIp: String = DEFAULT_TUNNEL_IP
@@ -56,7 +55,6 @@ class IcsOpenVpnEngine(
 
   private var mgmtThread: Thread? = null
   private var stdoutThread: Thread? = null
-  private var tunReaderThread: Thread? = null
 
   private val cacheConfigFile = File(context.cacheDir, "runtime_profile.ovpn")
   private val mgmtSocketFile = File(context.cacheDir, "ovpn_mgmtsocket")
@@ -335,7 +333,7 @@ class IcsOpenVpnEngine(
             sendMgmtCommand("needok '$needed' ok\n")
           }
           "PERSIST_TUN_ACTION" -> {
-            val action = if (fdLocal != null) "NOACTION" else "OPEN_BEFORE_CLOSE"
+            val action = if (hasOpenedTun.get()) "NOACTION" else "OPEN_BEFORE_CLOSE"
             sendMgmtCommand("needok 'PERSIST_TUN_ACTION' $action\n")
           }
           "OPENTUN" -> {
@@ -360,10 +358,10 @@ class IcsOpenVpnEngine(
     return try {
       Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_DGRAM, 0, fdForOpenVpn, fdForApp)
       runCatching {
-        Os.setsockoptInt(fdForApp, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, 512 * 1024)
-        Os.setsockoptInt(fdForApp, OsConstants.SOL_SOCKET, OsConstants.SO_SNDBUF, 512 * 1024)
-        Os.setsockoptInt(fdForOpenVpn, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, 512 * 1024)
-        Os.setsockoptInt(fdForOpenVpn, OsConstants.SOL_SOCKET, OsConstants.SO_SNDBUF, 512 * 1024)
+        Os.setsockoptInt(fdForApp, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, 1024 * 1024)
+        Os.setsockoptInt(fdForApp, OsConstants.SOL_SOCKET, OsConstants.SO_SNDBUF, 1024 * 1024)
+        Os.setsockoptInt(fdForOpenVpn, OsConstants.SOL_SOCKET, OsConstants.SO_RCVBUF, 1024 * 1024)
+        Os.setsockoptInt(fdForOpenVpn, OsConstants.SOL_SOCKET, OsConstants.SO_SNDBUF, 1024 * 1024)
       }
 
       sock.setFileDescriptorsForSend(arrayOf(fdForOpenVpn))
@@ -371,13 +369,10 @@ class IcsOpenVpnEngine(
       sock.setFileDescriptorsForSend(null)
       runCatching { Os.close(fdForOpenVpn) }
 
-      fdLocal = fdForApp
+      hasOpenedTun.set(true)
 
       val effectiveDns = (dnsServers + listOf("1.1.1.1", "8.8.8.8")).distinct()
       LogStore.i(TAG, "Opening userspace TUN: ip=$tunnelIp mtu=$tunnelMtu dns=$effectiveDns")
-
-      val loggedFirstTx = AtomicBoolean(false)
-      val loggedFirstRx = AtomicBoolean(false)
 
       val cfg = TunnelConfig(
         localIp = tunnelIp,
@@ -385,47 +380,7 @@ class IcsOpenVpnEngine(
         dnsServers = effectiveDns,
         mtu = tunnelMtu,
       )
-      val onInboundIpPacket = onTunnelReady(cfg) { ipPacket ->
-        if (!running.get()) return@onTunnelReady
-        val activeFd = fdLocal ?: return@onTunnelReady
-        synchronized(tunWriteLock) {
-          try {
-            Os.write(activeFd, ipPacket, 0, ipPacket.size)
-            if (loggedFirstTx.compareAndSet(false, true)) {
-              LogStore.d(TAG, "First TUN TX packet (${ipPacket.size}B, ${formatIpPacketSummary(ipPacket)})")
-            }
-          } catch (e: Exception) {
-            if (running.get()) {
-              LogStore.w(TAG, "TUN write error: ${e.message}")
-            }
-          }
-        }
-      }
-
-      val reader = Thread {
-        val buf = ByteArray(32 * 1024)
-        while (running.get()) {
-          val n = try {
-            Os.read(fdForApp, buf, 0, buf.size)
-          } catch (e: Exception) {
-            if (running.get()) {
-              LogStore.w(TAG, "TUN read error: ${e.message}")
-            }
-            break
-          }
-          if (n <= 0) break
-          val pkt = buf.copyOfRange(0, n)
-          if (loggedFirstRx.compareAndSet(false, true)) {
-            LogStore.d(TAG, "First TUN RX packet (${n}B, ${formatIpPacketSummary(pkt)})")
-          }
-          onInboundIpPacket(pkt)
-        }
-      }.apply {
-        isDaemon = true
-        name = "IcsOpenVPN-TunRead"
-      }
-      tunReaderThread = reader
-      reader.start()
+      onTunnelFdReady(cfg, fdForApp)
       true
     } catch (e: Exception) {
       LogStore.e(TAG, "OPENTUN socketpair failed: ${e.message}")
@@ -446,8 +401,6 @@ class IcsOpenVpnEngine(
   }
 
   private fun cleanupResources() {
-    fdLocal?.let { runCatching { Os.close(it) } }
-    fdLocal = null
     while (fdQueue.isNotEmpty()) {
       fdQueue.pollFirst()?.let { runCatching { Os.close(it) } }
     }
@@ -465,7 +418,6 @@ class IcsOpenVpnEngine(
         process?.destroyForcibly()
       }
     }
-    runCatching { tunReaderThread?.interrupt() }
     runCatching { stdoutThread?.interrupt() }
     runCatching { cacheConfigFile.delete() }
     runCatching { mgmtSocketFile.delete() }
@@ -606,16 +558,6 @@ class IcsOpenVpnEngine(
         }
       }
       return PushReplyParams(localIp = localIp, dnsServers = dns)
-    }
-
-    private fun formatIpPacketSummary(pkt: ByteArray): String {
-      if (pkt.size < 20) return "non-IPv4/short"
-      val version = (pkt[0].toInt() and 0xF0) ushr 4
-      if (version != 4) return "non-IPv4/short"
-      val proto = pkt[9].toInt() and 0xFF
-      val src = "${pkt[12].toInt() and 0xFF}.${pkt[13].toInt() and 0xFF}.${pkt[14].toInt() and 0xFF}.${pkt[15].toInt() and 0xFF}"
-      val dst = "${pkt[16].toInt() and 0xFF}.${pkt[17].toInt() and 0xFF}.${pkt[18].toInt() and 0xFF}.${pkt[19].toInt() and 0xFF}"
-      return "v4 proto=$proto $src->$dst"
     }
 
     private fun escapeMgmtString(value: String): String =

@@ -360,6 +360,7 @@ class ConfigRepository(context: Context) {
         psiphonConfigJson = obj.optString("psiphonConfigJson", ""),
         psiphonCdnIps = obj.optString("psiphonCdnIps", ""),
         psiphonCdnSni = obj.optString("psiphonCdnSni", ""),
+        psiphonCdnSets = obj.optString("psiphonCdnSets", ""),
       )
     }.getOrDefault(AetherSettings())
   }
@@ -389,6 +390,7 @@ class ConfigRepository(context: Context) {
       .put("psiphonConfigJson", s.psiphonConfigJson)
       .put("psiphonCdnIps", s.psiphonCdnIps)
       .put("psiphonCdnSni", s.psiphonCdnSni)
+      .put("psiphonCdnSets", s.psiphonCdnSets)
     prefs.edit().putString(KEY_AETHER_JSON, obj.toString()).apply()
   }
 
