@@ -13,11 +13,11 @@ Repository: [https://github.com/GodOfBug1/SocksGate](https://github.com/GodOfBug
 - **OpenVPN Core (`schwabe/ics-openvpn` v0.7.69)**: Uses native OpenVPN 2.7 binaries (`libovpnexec.so` + `libopenvpn.so`) with management-socket IPC and Unix socketpair bridging so diverse `.ovpn` configs (TLS-auth/TLS-crypt, custom ciphers, TCP/UDP, inline certificates) connect reliably.
 - **Local SOCKS5 Proxy (Proxy Mode)**: Exposes the OpenVPN tunnel via an in-process userspace IPv4/TCP/UDP-DNS stack (`UserspaceNetStack`) and RFC 1928 SOCKS5 server without acquiring Android's `VpnService`.
 - **Optional VPN Mode**: Toggle between **Proxy Mode (Chainable SOCKS5)** and **VPN Mode (Device-wide)** directly from the Home screen.
-- **Aether Core Chaining (`CluvexStudio/Aether` v2.4.0)**: Optionally chain Cloudflare WARP (`masque`, `mim`, `gool`, `wg`) on top of the OpenVPN tunnel (`OpenVPN → Aether → SOCKS5`). Default scan mode is `turbo` with MASQUE SNI `www.cloudflare.com`.
+- **Aether Core Chaining (`CluvexStudio/Aether` v2.4.0)**: Optionally chain Cloudflare WARP (`masque`, `mim`, `gool`, `wg`) and built-in **Psiphon** (`--psiphon`, `--psiphon-reverse`, `--psiphon-only`) on top of the OpenVPN tunnel (`OpenVPN → Aether → SOCKS5`). Default scan mode is `turbo` with MASQUE SNI `www.cloudflare.com`.
 - **Dedicated Navigation Pages**:
   - **Home** — `SocksGate Engine` card with 3-state status (`Disconnected`, `Connecting`, `Connected`), stage indicator, Proxy Mode / VPN Mode & Aether toggles, Start/Stop button, connection latency check (`https://cp.cloudflare.com`, customizable in Settings), and active profile summary.
   - **OpenVPN Configs** — Import `.ovpn` files, select active profile, edit config fields or raw `.ovpn` text, manage saved credentials, and delete with confirmation.
-  - **Aether Settings** — Generate ECDSA P-256 WARP MASQUE keypairs, register a WARP device identity, and configure Aether CLI options (`--scan`, `--noize`, `--masque-sni`, `--peer`, `--ech`, `--fragment`, `--api-address`, `--api-host`, etc.).
+  - **Aether Settings** — Generate ECDSA P-256 WARP MASQUE keypairs, register a WARP device identity, and configure Aether & Psiphon CLI options (`--scan`, `--noize`, `--masque-sni`, `--peer`, `--ech`, `--fragment`, `--api-address`, `--api-host`, `--psiphon`, `--psiphon-reverse`, `--psiphon-only`, `--psiphon-mode`, `--psiphon-region`, `--psiphon-http`, `--psiphon-config`, etc.).
   - **Settings** — Configure SOCKS5 listen address, port (default `10810`), optional username/password authentication (RFC 1929), and connection check URL.
   - **About** — App overview, GitHub link, open-source credits, GPL-3.0 license info, and app version.
   - **Logs** — Live engine logs anchored at the bottom of the drawer with copy and clear actions.
@@ -52,12 +52,12 @@ Device Apps ──▶ TunnelVpnService (VpnService + Tun2SocksBridge) ──▶ 
 
 ## Project Structure
 
-- `app/src/main/kotlin/com/example/firstandroidapp/`
+- `app/src/main/kotlin/com/socksgate/`
   - `MainActivity.kt` & `Navigation.kt` — App entry point, Material 3 `ModalNavigationDrawer` menu, and permission handling
   - `data/` — `AppModels.kt`, `OvpnParser.kt`, `ConfigRepository.kt`, `LogStore.kt`, `WarpKeyGenerator.kt`
   - `ui/` — `MainViewModel.kt`, `main/HomeScreen.kt`, `configs/OvpnConfigsScreen.kt`, `aether/AetherSettingsScreen.kt`, `settings/SettingsScreen.kt`, `about/AboutScreen.kt`, `logs/LogsScreen.kt`, `theme/`
   - `vpn/` — `OpenVpnSocksService.kt`, `IcsOpenVpnEngine.kt`, `UserspaceNetStack.kt`, `Socks5ProxyServer.kt`, `AetherProcessManager.kt`, `ConnectivityChecker.kt`, `TunnelVpnService.kt`, `Tun2SocksBridge.kt`
-- `app/src/main/jniLibs/` — Bundled `libovpnexec.so`, `libopenvpn.so` (`schwabe/ics-openvpn` v0.7.69), and `libaether.so` (`CluvexStudio/Aether` v2.4.0) for `arm64-v8a` & `x86_64`
+- `app/src/main/jniLibs/` — Bundled `libovpnexec.so`, `libopenvpn.so` (`schwabe/ics-openvpn` v0.7.69), `libaether.so` (`CluvexStudio/Aether` v2.4.0), and `libpsiphon.so` (`psiphon-tunnel-core`) for `arm64-v8a` & `x86_64`
 
 ---
 
