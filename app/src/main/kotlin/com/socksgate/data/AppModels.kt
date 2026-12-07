@@ -50,6 +50,7 @@ data class AetherSettings(
   val psiphonConfigJson: String = "",
   val psiphonCdnIps: String = "",
   val psiphonCdnSni: String = "",
+  val psiphonCdnSets: String = "",
 )
 
 enum class EngineState {

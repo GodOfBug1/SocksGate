@@ -65,6 +65,7 @@ class AetherProcessManagerTest {
       psiphonHttpBind = "127.0.0.1:8118",
       psiphonCdnIps = "1.2.3.4",
       psiphonCdnSni = "cdn.example.com",
+      psiphonCdnSets = "cloudflare,fastly",
     )
     val args = AetherProcessManager.buildArgs(
       binaryPath = "/data/app/libaether.so",
@@ -97,6 +98,8 @@ class AetherProcessManagerTest {
     assertTrue(args.contains("1.2.3.4"))
     assertTrue(args.contains("--psiphon-cdn-sni"))
     assertTrue(args.contains("cdn.example.com"))
+    assertTrue(args.contains("--psiphon-cdn-sets"))
+    assertTrue(args.contains("cloudflare,fastly"))
   }
 
   @Test
