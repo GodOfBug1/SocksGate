@@ -22,8 +22,7 @@ import java.net.ServerSocket
 
 class OpenVpnSocksService : Service() {
   private var openVpnEngine: IcsOpenVpnEngine? = null
-  private var netStack: UserspaceNetStack? = null
-  private var socks5Server: Socks5ProxyServer? = null
+  private var netstackManager: NetstackProcessManager? = null
   private var authFrontendServer: Socks5ProxyServer? = null
   private var aetherManager: AetherProcessManager? = null
   private var activeProfileId: String? = null
@@ -134,81 +133,94 @@ class OpenVpnSocksService : Service() {
           }
         }
       },
-      onTunnelReady = { tunnelConfig, sendIpPacket ->
-        val stack = UserspaceNetStack(
-          localIp = tunnelConfig.localIp,
-          dnsServers = tunnelConfig.dnsServers,
-          mtu = tunnelConfig.mtu,
-          sendIpPacket = sendIpPacket,
-        )
-        netStack = stack
+      onTunnelFdReady = { tunnelConfig, tunFd ->
+        runCatching { authFrontendServer?.stop() }
+        authFrontendServer = null
+        runCatching { aetherManager?.stop() }
+        aetherManager = null
+        runCatching { netstackManager?.stop() }
+        netstackManager = null
+
+        val nsManager = NetstackProcessManager(this)
+        netstackManager = nsManager
 
         if (!aetherEnabled) {
-          val server = Socks5ProxyServer(
+          nsManager.start(
+            tunnelConfig = tunnelConfig,
+            tunFd = tunFd,
             listenAddress = listenAddress,
             listenPort = listenPort,
-            dialer = stack,
-            authUsername = socksUsername,
-            authPassword = socksPassword,
-          )
-          server.start()
-          socks5Server = server
-          onFinalProxyReady(tunnelConfig.localIp, server.boundPort)
-        } else {
-          val internalProxy = Socks5ProxyServer(
-            listenAddress = "127.0.0.1",
-            listenPort = 0,
-            dialer = stack,
-          )
-          internalProxy.start()
-          socks5Server = internalProxy
-          val upstreamPort = internalProxy.boundPort
-          LogStore.i(TAG, "OpenVPN internal SOCKS5 ready on 127.0.0.1:$upstreamPort; launching Aether core...")
-
-          EngineStateHolder.update {
-            it.copy(
-              state = EngineState.CONNECTING,
-              tunnelIp = tunnelConfig.localIp,
-              stageLabel = "OpenVPN connected • Connecting to Aether...",
-            )
-          }
-          updateNotification("OpenVPN up • Connecting to Aether...")
-
-          val useAuthFrontend = socksUsername.isNotEmpty() || socksPassword.isNotEmpty()
-          val aetherBindHost = if (useAuthFrontend) "127.0.0.1" else listenAddress
-          val aetherBindPort = if (useAuthFrontend) allocateLoopbackPort() else listenPort
-
-          val manager = AetherProcessManager(this)
-          aetherManager = manager
-          manager.start(
-            settings = aetherSettings,
-            upstreamSocksPort = upstreamPort,
-            bindAddress = aetherBindHost,
-            bindPort = aetherBindPort,
-            onStageUpdate = { aetherStage ->
-              EngineStateHolder.update { cur ->
-                if (cur.state == EngineState.CONNECTING) {
-                  cur.copy(stageLabel = aetherStage)
-                } else {
-                  cur
-                }
+            username = socksUsername,
+            password = socksPassword,
+            onReady = { boundPort ->
+              onFinalProxyReady(tunnelConfig.localIp, boundPort)
+            },
+            onExited = { errMsg ->
+              if (errMsg != null) {
+                stopEngine(errorMessage = errMsg)
               }
             },
-            onReady = {
-              if (useAuthFrontend) {
-                val frontend = Socks5ProxyServer(
-                  listenAddress = listenAddress,
-                  listenPort = listenPort,
-                  dialer = Socks5UpstreamDialer("127.0.0.1", aetherBindPort),
-                  authUsername = socksUsername,
-                  authPassword = socksPassword,
+          )
+        } else {
+          nsManager.start(
+            tunnelConfig = tunnelConfig,
+            tunFd = tunFd,
+            listenAddress = "127.0.0.1",
+            listenPort = 0,
+            onReady = { upstreamPort ->
+              LogStore.i(TAG, "OpenVPN internal gVisor SOCKS5 ready on 127.0.0.1:$upstreamPort; launching Aether core...")
+
+              EngineStateHolder.update {
+                it.copy(
+                  state = EngineState.CONNECTING,
+                  tunnelIp = tunnelConfig.localIp,
+                  stageLabel = "OpenVPN connected • Connecting to Aether...",
                 )
-                frontend.start()
-                authFrontendServer = frontend
-                onFinalProxyReady(tunnelConfig.localIp, frontend.boundPort)
-              } else {
-                onFinalProxyReady(tunnelConfig.localIp, listenPort)
               }
+              updateNotification("OpenVPN up • Connecting to Aether...")
+
+              val useAuthFrontend = socksUsername.isNotEmpty() || socksPassword.isNotEmpty()
+              val aetherBindHost = if (useAuthFrontend) "127.0.0.1" else listenAddress
+              val aetherBindPort = if (useAuthFrontend) allocateLoopbackPort() else listenPort
+
+              val manager = AetherProcessManager(this)
+              aetherManager = manager
+              manager.start(
+                settings = aetherSettings,
+                upstreamSocksPort = upstreamPort,
+                bindAddress = aetherBindHost,
+                bindPort = aetherBindPort,
+                onStageUpdate = { aetherStage ->
+                  EngineStateHolder.update { cur ->
+                    if (cur.state == EngineState.CONNECTING) {
+                      cur.copy(stageLabel = aetherStage)
+                    } else {
+                      cur
+                    }
+                  }
+                },
+                onReady = {
+                  if (useAuthFrontend) {
+                    val frontend = Socks5ProxyServer(
+                      listenAddress = listenAddress,
+                      listenPort = listenPort,
+                      dialer = Socks5UpstreamDialer("127.0.0.1", aetherBindPort),
+                      authUsername = socksUsername,
+                      authPassword = socksPassword,
+                    )
+                    frontend.start()
+                    authFrontendServer = frontend
+                    onFinalProxyReady(tunnelConfig.localIp, frontend.boundPort)
+                  } else {
+                    onFinalProxyReady(tunnelConfig.localIp, listenPort)
+                  }
+                },
+                onExited = { errMsg ->
+                  if (errMsg != null) {
+                    stopEngine(errorMessage = errMsg)
+                  }
+                },
+              )
             },
             onExited = { errMsg ->
               if (errMsg != null) {
@@ -217,8 +229,6 @@ class OpenVpnSocksService : Service() {
             },
           )
         }
-
-        stack::onInboundIpPacket
       },
       onDisconnected = { error ->
         if (error != null) {
@@ -295,10 +305,8 @@ class OpenVpnSocksService : Service() {
     authFrontendServer = null
     runCatching { aetherManager?.stop() }
     aetherManager = null
-    runCatching { socks5Server?.stop() }
-    socks5Server = null
-    runCatching { netStack?.stop() }
-    netStack = null
+    runCatching { netstackManager?.stop() }
+    netstackManager = null
     runCatching { openVpnEngine?.stop() }
     openVpnEngine = null
   }

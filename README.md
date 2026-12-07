@@ -29,18 +29,18 @@ Repository: [https://github.com/GodOfBug1/SocksGate](https://github.com/GodOfBug
 
 ### Proxy Mode (Default — No `VpnService`)
 ```text
-Other VPN App / Client ──▶ Socks5ProxyServer (127.0.0.1:10810)
+Other VPN App / Client ──▶ libnetstack.so (gVisor SOCKS5, 127.0.0.1:10810)
                                  │
                     ┌────────────┴────────────┐
                     │ (Aether OFF)            │ (Aether ON)
                     ▼                         ▼
-           UserspaceNetStack        Aether Core (WARP MASQUE)
-                    │                         │
-                    │               Internal SOCKS5 (127.0.0.1:ephemeral)
+           gVisor Userspace          Aether Core (WARP MASQUE / Psiphon)
+            TCP/IP Stack                      │
+                    │               Internal gVisor SOCKS5 (127.0.0.1:ephemeral)
                     │                         │
                     └────────────┬────────────┘
                                  ▼
-                       OpenVPN Client Tunnel
+                   OpenVPN Native Tunnel (socketpair)
 ```
 
 ### VPN Mode (Device-wide)
@@ -56,8 +56,9 @@ Device Apps ──▶ TunnelVpnService (VpnService + Tun2SocksBridge) ──▶ 
   - `MainActivity.kt` & `Navigation.kt` — App entry point, Material 3 `ModalNavigationDrawer` menu, and permission handling
   - `data/` — `AppModels.kt`, `OvpnParser.kt`, `ConfigRepository.kt`, `LogStore.kt`, `WarpKeyGenerator.kt`
   - `ui/` — `MainViewModel.kt`, `main/HomeScreen.kt`, `configs/OvpnConfigsScreen.kt`, `aether/AetherSettingsScreen.kt`, `settings/SettingsScreen.kt`, `about/AboutScreen.kt`, `logs/LogsScreen.kt`, `theme/`
-  - `vpn/` — `OpenVpnSocksService.kt`, `IcsOpenVpnEngine.kt`, `UserspaceNetStack.kt`, `Socks5ProxyServer.kt`, `AetherProcessManager.kt`, `ConnectivityChecker.kt`, `TunnelVpnService.kt`, `Tun2SocksBridge.kt`
-- `app/src/main/jniLibs/` — Bundled `libovpnexec.so`, `libopenvpn.so` (`schwabe/ics-openvpn` v0.7.69), `libaether.so` (`CluvexStudio/Aether` v2.4.0), and `libpsiphon.so` (`psiphon-tunnel-core`) for `arm64-v8a` & `x86_64`
+  - `vpn/` — `OpenVpnSocksService.kt`, `IcsOpenVpnEngine.kt`, `NetstackProcessManager.kt`, `AetherProcessManager.kt`, `Socks5ProxyServer.kt`, `ConnectivityChecker.kt`, `TunnelVpnService.kt`, `Tun2SocksBridge.kt`, `UserspaceNetStack.kt`
+- `netstack/` — Standalone Go SOCKS5 + `gVisor netstack` userspace TCP/IP engine compiled to `libnetstack.so`
+- `app/src/main/jniLibs/` — Bundled `libovpnexec.so`, `libopenvpn.so` (`schwabe/ics-openvpn` v0.7.69), `libnetstack.so` (Go + `gVisor netstack`), `libaether.so` (`CluvexStudio/Aether` v2.4.0), and `libpsiphon.so` (`psiphon-tunnel-core`) for `arm64-v8a` & `x86_64`
 
 ---
 
@@ -85,6 +86,7 @@ android run
 
 - [schwabe/ics-openvpn](https://github.com/schwabe/ics-openvpn) — OpenVPN for Android (GPL-2.0)
 - [CluvexStudio/Aether](https://github.com/CluvexStudio/Aether) — Rust userspace WARP core (MASQUE over HTTP/3 & HTTP/2)
+- [google/gvisor](https://github.com/google/gvisor) — Userspace TCP/IP network stack (`gVisor netstack`, Apache-2.0)
 - [OpenSSL](https://github.com/openssl/openssl) — TLS and cryptography library (Apache-2.0)
 - [Jetpack Compose & Material 3](https://developer.android.com/jetpack/compose) — Android declarative UI toolkit (Apache-2.0)
 

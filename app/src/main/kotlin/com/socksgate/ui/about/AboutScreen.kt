@@ -58,6 +58,12 @@ private val openSourceCredits = listOf(
     url = "https://github.com/CluvexStudio/Aether",
   ),
   OpenSourceCredit(
+    name = "Google gVisor netstack",
+    description = "Userspace TCP/IP network stack powering the native SOCKS5 tunnel proxy (libnetstack.so).",
+    license = "Apache-2.0",
+    url = "https://github.com/google/gvisor",
+  ),
+  OpenSourceCredit(
     name = "OpenSSL",
     description = "TLS and cryptography library bundled with the OpenVPN native core.",
     license = "Apache-2.0",
