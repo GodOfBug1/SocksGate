@@ -14,7 +14,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:windowSoftInputMode="adjustResize"
-        android:theme="@style/Theme.FirstAndroidApp">
+        android:theme="@style/Theme.SocksGate">
         <activity
             android:name=".MainActivity"
             android:exported="true">

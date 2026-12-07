@@ -5,10 +5,10 @@ plugins {
 }
 
 android {
-  namespace = "com.example.firstandroidapp"
+  namespace = "com.socksgate"
   compileSdk = 37
   defaultConfig {
-    applicationId = "com.example.firstandroidapp"
+    applicationId = "com.socksgate"
     minSdk = 24
     targetSdk = 37
     versionCode = 1
