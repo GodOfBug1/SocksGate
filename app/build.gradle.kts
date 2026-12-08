@@ -1,8 +1,32 @@
+import java.util.Properties
+
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.compose.compiler)
   alias(libs.plugins.kotlin.serialization)
 }
+
+val keystoreProps = Properties().apply {
+  val propsFile = rootProject.file("keystore.properties")
+  if (propsFile.exists()) {
+    propsFile.inputStream().use { load(it) }
+  }
+}
+
+fun releaseProp(propKey: String, envKey: String): String? =
+  keystoreProps.getProperty(propKey)?.takeIf { it.isNotBlank() }
+    ?: System.getenv(envKey)?.takeIf { it.isNotBlank() }
+
+val releaseStoreFilePath = releaseProp("storeFile", "SOCKSGATE_KEYSTORE_FILE")
+val releaseStorePassword = releaseProp("storePassword", "SOCKSGATE_KEYSTORE_PASSWORD")
+val releaseKeyAlias = releaseProp("keyAlias", "SOCKSGATE_KEY_ALIAS")
+val releaseKeyPassword = releaseProp("keyPassword", "SOCKSGATE_KEY_PASSWORD")
+val releaseKeystoreFile = releaseStoreFilePath?.let { rootProject.file(it) }
+val hasReleaseSigning = releaseKeystoreFile != null &&
+  releaseKeystoreFile.exists() &&
+  !releaseStorePassword.isNullOrBlank() &&
+  !releaseKeyAlias.isNullOrBlank() &&
+  !releaseKeyPassword.isNullOrBlank()
 
 android {
   namespace = "com.socksgate"
@@ -15,9 +39,35 @@ android {
     versionName = "1.0"
   }
 
+  val isBundleTask = gradle.startParameter.taskNames.any { it.contains("bundle", ignoreCase = true) }
+
+  splits {
+    abi {
+      isEnable = !isBundleTask
+      reset()
+      include("arm64-v8a", "x86_64")
+      isUniversalApk = true
+    }
+  }
+
+  signingConfigs {
+    if (hasReleaseSigning) {
+      create("release") {
+        storeFile = releaseKeystoreFile
+        storePassword = releaseStorePassword
+        keyAlias = releaseKeyAlias
+        keyPassword = releaseKeyPassword
+      }
+    }
+  }
+
   buildTypes {
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      if (hasReleaseSigning) {
+        signingConfig = signingConfigs.getByName("release")
+      }
       proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
     }
   }
