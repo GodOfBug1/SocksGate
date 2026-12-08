@@ -19,7 +19,7 @@ Repository: [https://github.com/GodOfBug1/SocksGate](https://github.com/GodOfBug
   - **OpenVPN Configs** — Import `.ovpn` files, select active profile, edit config fields or raw `.ovpn` text, manage saved credentials, and delete with confirmation.
   - **Aether Settings** — Generate ECDSA P-256 WARP MASQUE keypairs, register a WARP device identity, and configure Aether & Psiphon CLI options (`--scan`, `--noize`, `--masque-sni`, `--peer`, `--ech`, `--fragment`, `--api-address`, `--api-host`, `--psiphon`, `--psiphon-reverse`, `--psiphon-only`, `--psiphon-mode`, `--psiphon-region`, `--psiphon-http`, `--psiphon-config`, etc.).
   - **Settings** — Configure SOCKS5 listen address, port (default `10810`), optional username/password authentication (RFC 1929), and connection check URL.
-  - **About** — App overview, GitHub link, open-source credits, GPL-3.0 license info, and app version.
+  - **About** — App overview, GitHub link, open-source credits, AGPL-3.0 license info, and app version.
   - **Logs** — Live engine logs anchored at the bottom of the drawer with copy and clear actions.
 - **Brand Theme**: Custom Navy (`#073364`) and Orange (`#FD8828`) Material 3 light & dark palette matching the SocksGate icon.
 
@@ -74,6 +74,21 @@ Device Apps ──▶ TunnelVpnService (VpnService + Tun2SocksBridge) ──▶ 
 .\gradlew.bat assembleDebug testDebugUnitTest
 ```
 
+### Production Release APKs (Per-Architecture)
+1. Generate a release keystore (one-time, keep private and outside git):
+```powershell
+keytool -genkeypair -v -keystore socksgate-release.jks -alias socksgate -keyalg RSA -keysize 2048 -validity 10000
+```
+2. Copy `keystore.properties.example` to `keystore.properties` (git-ignored) and fill in your keystore path, alias, and passwords.
+3. Build the split release APKs:
+```powershell
+.\gradlew.bat assembleRelease
+```
+Outputs in `app/build/outputs/apk/release/`:
+- `app-arm64-v8a-release.apk`
+- `app-x86_64-release.apk`
+- `app-universal-release.apk`
+
 ### Deploy to Device / Emulator
 ```powershell
 cd app
@@ -94,4 +109,4 @@ android run
 
 ## License
 
-SocksGate is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for details.
+SocksGate is licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)**. See [LICENSE](LICENSE) for details.

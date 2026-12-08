@@ -278,12 +278,12 @@ fun AboutScreen(
             fontWeight = FontWeight.SemiBold,
           )
           Text(
-            text = "GNU General Public License v3.0 (GPL-3.0)",
+            text = "GNU Affero General Public License v3.0 (AGPL-3.0)",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
           )
           Text(
-            text = "Free and open-source software; you can redistribute and/or modify it under the terms of the GNU GPL v3 or later.",
+            text = "Free and open-source software; you can redistribute and/or modify it under the terms of the GNU AGPL v3 or later.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
