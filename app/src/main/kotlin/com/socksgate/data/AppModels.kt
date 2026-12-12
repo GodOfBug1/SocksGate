@@ -51,6 +51,12 @@ data class AetherSettings(
   val psiphonCdnIps: String = "",
   val psiphonCdnSni: String = "",
   val psiphonCdnSets: String = "",
+  val nat64: String = "auto",
+  val goolPeer: String = "",
+  val exitLoc: String = "",
+  val handshakeVia: String = "",
+  val opener: String = "auto",
+  val insecure: Boolean = false,
 )
 
 enum class EngineState {

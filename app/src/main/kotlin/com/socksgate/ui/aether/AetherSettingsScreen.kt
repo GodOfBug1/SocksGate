@@ -75,6 +75,13 @@ fun AetherSettingsScreen(
   var psiphonCdnSets by remember(settings.psiphonCdnSets) { mutableStateOf(settings.psiphonCdnSets) }
   var psiphonConfigJson by remember(settings.psiphonConfigJson) { mutableStateOf(settings.psiphonConfigJson) }
 
+  var nat64 by remember(settings.nat64) { mutableStateOf(settings.nat64) }
+  var goolPeer by remember(settings.goolPeer) { mutableStateOf(settings.goolPeer) }
+  var exitLoc by remember(settings.exitLoc) { mutableStateOf(settings.exitLoc) }
+  var handshakeVia by remember(settings.handshakeVia) { mutableStateOf(settings.handshakeVia) }
+  var opener by remember(settings.opener) { mutableStateOf(settings.opener) }
+  var insecure by remember(settings.insecure) { mutableStateOf(settings.insecure) }
+
   var showPrivateKey by remember { mutableStateOf(false) }
 
   @Suppress("DEPRECATION")
@@ -214,7 +221,7 @@ fun AetherSettingsScreen(
 
         Text("Protocol", style = MaterialTheme.typography.labelLarge)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          listOf("masque", "mim", "gool", "wg").forEach { option ->
+          listOf("masque", "mim", "gool", "gool-classic", "wg").forEach { option ->
             FilterChip(
               selected = protocol == option,
               onClick = { protocol = option },
@@ -273,11 +280,27 @@ fun AetherSettingsScreen(
         OutlinedTextField(
           value = masqueSni,
           onValueChange = { masqueSni = it },
-          label = { Text("MASQUE SNI (--masque-sni)") },
-          placeholder = { Text("www.cloudflare.com") },
+          label = { Text("MASQUE SNI (--masque-sni, comma-separated)") },
+          placeholder = { Text("www.cloudflare.com,www.google.com") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
+
+        Text("HTTP/3 Opener (--opener)", style = MaterialTheme.typography.labelLarge)
+        Text(
+          text = "Packet sent ahead of HTTP/3 handshakes (requires --h2 off)",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          listOf("auto", "stun", "quic-v2", "off").forEach { mode ->
+            FilterChip(
+              selected = opener == mode,
+              onClick = { opener = mode },
+              label = { Text(mode) },
+            )
+          }
+        }
 
         OutlinedTextField(
           value = echMode,
@@ -337,6 +360,22 @@ fun AetherSettingsScreen(
           verticalAlignment = Alignment.CenterVertically,
         ) {
           Column(modifier = Modifier.weight(1f)) {
+            Text("Skip TLS Cert Verification (--insecure)", style = MaterialTheme.typography.bodyMedium)
+            Text(
+              text = "Skip certificate checks for Zero Trust login and Tor bridge downloads",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(checked = insecure, onCheckedChange = { insecure = it })
+        }
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
             Text("Quick Reconnect (--quick-reconnect)", style = MaterialTheme.typography.bodyMedium)
             Text(
               text = "Reuses the last working WARP endpoint without rescanning",
@@ -346,6 +385,120 @@ fun AetherSettingsScreen(
           }
           Switch(checked = quickReconnect, onCheckedChange = { quickReconnect = it })
         }
+      }
+    }
+
+    // Card 2b: Gool & Outbound Country Settings (Aether v2.5+)
+    Card(
+      modifier = Modifier.fillMaxWidth(),
+      colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+      ),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = "Gool & Outbound Country (Aether v2.5+)",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
+        Text(
+          text = "Gool (--gool) routes WireGuard inside MASQUE via public NAT64 in NL, GB, FI, or US. Handshake-Via performs the HTTP/3 handshake abroad before moving traffic direct.",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        val nat64Normalized = nat64.trim()
+        val nat64Countries = listOf("NL", "GB", "FI", "US")
+        val selectedNat64Countries = nat64Normalized
+          .split(',', ' ', '\t', '\n', '\r', ';')
+          .map { it.trim().uppercase() }
+          .filter { it in nat64Countries }
+          .toSet()
+        val isNat64Auto = nat64Normalized.isEmpty() || nat64Normalized.equals("auto", ignoreCase = true)
+        val isNat64Off = nat64Normalized.equals("off", ignoreCase = true)
+
+        Text("Gool NAT64 Outbound Country (--nat64)", style = MaterialTheme.typography.labelLarge)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          FilterChip(
+            selected = isNat64Auto,
+            onClick = { nat64 = "auto" },
+            label = { Text("Auto") },
+          )
+          nat64Countries.forEach { country ->
+            val isSelected = selectedNat64Countries.contains(country)
+            FilterChip(
+              selected = isSelected,
+              onClick = {
+                val next = if (isSelected) selectedNat64Countries - country else selectedNat64Countries + country
+                nat64 = if (next.isEmpty()) {
+                  "auto"
+                } else {
+                  nat64Countries.filter { next.contains(it) }.joinToString(",")
+                }
+              },
+              label = { Text(country) },
+            )
+          }
+          FilterChip(
+            selected = isNat64Off,
+            onClick = { nat64 = "off" },
+            label = { Text("Off") },
+          )
+        }
+
+        OutlinedTextField(
+          value = nat64,
+          onValueChange = { nat64 = it },
+          label = { Text("NAT64 Countries or /96 Prefix (--nat64)") },
+          placeholder = { Text("auto, off, GB, NL,FI,US or IPv6 /96") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+          value = goolPeer,
+          onValueChange = { goolPeer = it },
+          label = { Text("Gool Inner WireGuard Peer (--gool-peer, optional)") },
+          placeholder = { Text("e.g. 162.159.192.1:2408") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+          value = exitLoc,
+          onValueChange = { exitLoc = it },
+          label = { Text("Exit Country Policy (--exit-loc, optional)") },
+          placeholder = { Text("e.g. !IR,AZ,RU or GB,NL") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+
+        OutlinedTextField(
+          value = handshakeVia,
+          onValueChange = { handshakeVia = it },
+          label = { Text("HTTP/3 Handshake Via (--handshake-via, optional)") },
+          placeholder = { Text("e.g. DE or socks5://127.0.0.1:1080") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          listOf("" to "Off", "DE" to "DE", "NL" to "NL", "GB" to "GB", "US" to "US").forEach { (code, label) ->
+            AssistChip(
+              onClick = { handshakeVia = code },
+              label = { Text(label) },
+            )
+          }
+        }
+        Text(
+          text = "Note: --handshake-via uses HTTP/3 only (disable --h2 above when enabled).",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
       }
     }
 
@@ -538,6 +691,12 @@ fun AetherSettingsScreen(
             psiphonCdnIps = psiphonCdnIps.trim(),
             psiphonCdnSni = psiphonCdnSni.trim(),
             psiphonCdnSets = psiphonCdnSets.trim(),
+            nat64 = nat64.trim().ifEmpty { "auto" },
+            goolPeer = goolPeer.trim(),
+            exitLoc = exitLoc.trim(),
+            handshakeVia = handshakeVia.trim(),
+            opener = opener,
+            insecure = insecure,
           )
         )
       },
