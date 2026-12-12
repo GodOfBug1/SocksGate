@@ -245,7 +245,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun saveAetherSettings(settings: AetherSettings) {
     repository.updateAetherSettings(settings)
-    LogStore.i("Aether", "Saved Aether settings (proto=${settings.protocol}, scan=${settings.scanMode}, noize=${settings.noizeProfile}, psiphon=${settings.psiphonMode})")
+    LogStore.i("Aether", "Saved Aether settings (proto=${settings.protocol}, scan=${settings.scanMode}, noize=${settings.noizeProfile}, nat64=${settings.nat64}, psiphon=${settings.psiphonMode})")
     _uiMessage.value = "Aether settings saved"
   }
 

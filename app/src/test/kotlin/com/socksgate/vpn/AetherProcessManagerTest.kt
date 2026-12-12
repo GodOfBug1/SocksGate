@@ -161,4 +161,118 @@ class AetherProcessManagerTest {
     org.junit.Assert.assertFalse(args.contains("--masque"))
     org.junit.Assert.assertFalse(args.contains("--scan"))
   }
+
+  @Test
+  fun buildsGoolNat64CountryAndExitPolicyArgs() {
+    val settings = AetherSettings(
+      enabled = true,
+      protocol = "gool",
+      useHttp2 = true,
+      nat64 = "GB",
+      goolPeer = "162.159.192.1:2408",
+      exitLoc = "!IR",
+      masqueSni = "www.cloudflare.com,www.google.com",
+    )
+    val args = AetherProcessManager.buildArgs(
+      binaryPath = "/data/app/libaether.so",
+      aetherDir = File("/tmp/aether"),
+      settings = settings,
+      upstreamSocksPort = 43210,
+      bindAddress = "127.0.0.1",
+      bindPort = 10810,
+    )
+
+    assertTrue(args.contains("--gool"))
+    assertTrue(args.contains("--h2"))
+    assertTrue(args.contains("--nat64"))
+    assertTrue(args.contains("GB"))
+    assertTrue(args.contains("--gool-peer"))
+    assertTrue(args.contains("162.159.192.1:2408"))
+    assertTrue(args.contains("--exit-loc"))
+    assertTrue(args.contains("!IR"))
+    assertTrue(args.contains("--masque-sni"))
+    assertTrue(args.contains("www.cloudflare.com,www.google.com"))
+  }
+
+  @Test
+  fun buildsGoolNat64AutoAndOffArgs() {
+    val autoArgs = AetherProcessManager.buildArgs(
+      binaryPath = "/data/app/libaether.so",
+      aetherDir = File("/tmp/aether"),
+      settings = AetherSettings(enabled = true, protocol = "gool", nat64 = "auto"),
+      upstreamSocksPort = null,
+      bindAddress = "127.0.0.1",
+      bindPort = 10810,
+    )
+    org.junit.Assert.assertFalse(autoArgs.contains("--nat64"))
+
+    val offArgs = AetherProcessManager.buildArgs(
+      binaryPath = "/data/app/libaether.so",
+      aetherDir = File("/tmp/aether"),
+      settings = AetherSettings(enabled = true, protocol = "gool", nat64 = "off"),
+      upstreamSocksPort = null,
+      bindAddress = "127.0.0.1",
+      bindPort = 10810,
+    )
+    assertTrue(offArgs.contains("--nat64"))
+    assertTrue(offArgs.contains("off"))
+  }
+
+  @Test
+  fun buildsGoolClassicAndReverseFallback() {
+    val classicArgs = AetherProcessManager.buildArgs(
+      binaryPath = "/data/app/libaether.so",
+      aetherDir = File("/tmp/aether"),
+      settings = AetherSettings(enabled = true, protocol = "gool-classic", nat64 = "GB"),
+      upstreamSocksPort = null,
+      bindAddress = "127.0.0.1",
+      bindPort = 10810,
+    )
+    assertTrue(classicArgs.contains("--gool-classic"))
+    org.junit.Assert.assertFalse(classicArgs.contains("--nat64"))
+
+    val reverseArgs = AetherProcessManager.buildArgs(
+      binaryPath = "/data/app/libaether.so",
+      aetherDir = File("/tmp/aether"),
+      settings = AetherSettings(enabled = true, protocol = "gool-classic", useHttp2 = false, psiphonMode = "reverse"),
+      upstreamSocksPort = null,
+      bindAddress = "127.0.0.1",
+      bindPort = 10810,
+      psiphonBinaryPath = "/data/app/libpsiphon.so",
+      internalBindPort = 1921,
+    )
+    assertTrue(reverseArgs.contains("--psiphon-reverse"))
+    assertTrue(reverseArgs.contains("--masque"))
+    assertTrue(reverseArgs.contains("--h2"))
+  }
+
+  @Test
+  fun buildsHandshakeViaHttp3WithOpenerAndInsecure() {
+    val args = AetherProcessManager.buildArgs(
+      binaryPath = "/data/app/libaether.so",
+      aetherDir = File("/tmp/aether"),
+      settings = AetherSettings(
+        enabled = true,
+        protocol = "masque",
+        useHttp2 = false,
+        handshakeVia = "DE",
+        opener = "stun",
+        insecure = true,
+      ),
+      upstreamSocksPort = null,
+      bindAddress = "127.0.0.1",
+      bindPort = 10810,
+      psiphonBinaryPath = "/data/app/libpsiphon.so",
+    )
+
+    org.junit.Assert.assertFalse(args.contains("--h2"))
+    assertTrue(args.contains("--h3"))
+    assertTrue(args.contains("--handshake-via"))
+    assertTrue(args.contains("DE"))
+    assertTrue(args.contains("--psiphon-bin"))
+    assertTrue(args.contains("/data/app/libpsiphon.so"))
+    assertTrue(args.contains("--opener"))
+    assertTrue(args.contains("stun"))
+    assertTrue(args.contains("--insecure"))
+  }
 }

@@ -44,11 +44,17 @@ class AetherProcessManager(private val context: Context) {
 
     val dir = aetherDir()
     val psiphonMode = settings.psiphonMode.lowercase().ifBlank { "off" }
+    val handshakeViaTrimmed = settings.handshakeVia.trim()
+    val handshakeNeedsPsiphon = handshakeViaTrimmed.isNotEmpty() &&
+      !handshakeViaTrimmed.contains("://") &&
+      !settings.useHttp2 &&
+      psiphonMode != "reverse" &&
+      settings.protocol.lowercase() in listOf("masque", "mim", "gool")
     var psiphonBinPath: String? = null
     var psiphonConfigPath: String? = null
     var internalBindPort: Int? = null
 
-    if (psiphonMode != "off") {
+    if (psiphonMode != "off" || handshakeNeedsPsiphon) {
       val pBin = psiphonBinaryPath()
       if (!pBin.exists()) {
         running.set(false)
@@ -61,7 +67,7 @@ class AetherProcessManager(private val context: Context) {
       psiphonBinPath = pBin.absolutePath
       File(dir, "psiphon").mkdirs()
 
-      if (settings.psiphonConfigJson.isNotBlank()) {
+      if (psiphonMode != "off" && settings.psiphonConfigJson.isNotBlank()) {
         val customCfg = File(dir, "psiphon-custom.json")
         customCfg.writeText(settings.psiphonConfigJson)
         psiphonConfigPath = customCfg.absolutePath
@@ -127,6 +133,12 @@ class AetherProcessManager(private val context: Context) {
                 lower.contains("psiphon reached a server") -> {
                   onStageUpdate("Aether: Psiphon connected...")
                 }
+                lower.contains("[handoff]") -> {
+                  onStageUpdate("Aether: handshaking via helper...")
+                }
+                lower.contains("through the nat64") || lower.contains("nat64") -> {
+                  onStageUpdate("Aether: connecting gool via NAT64...")
+                }
                 lower.contains("starting psiphon") -> {
                   onStageUpdate("Aether: starting Psiphon...")
                 }
@@ -157,7 +169,7 @@ class AetherProcessManager(private val context: Context) {
     outThread.start()
 
     val pollHost = if (bindAddress == "0.0.0.0" || bindAddress == "::") "127.0.0.1" else bindAddress
-    val timeoutMs = if (psiphonMode != "off") 180_000L else 90_000L
+    val timeoutMs = if (psiphonMode != "off" || handshakeNeedsPsiphon) 180_000L else 90_000L
     val monThread = Thread {
       var readySignaled = false
       val deadline = System.currentTimeMillis() + timeoutMs
@@ -312,24 +324,46 @@ class AetherProcessManager(private val context: Context) {
       }
 
       var proto = settings.protocol.lowercase()
-      if (psiphonMode == "reverse" && proto == "wg") {
-        // Psiphon carries TCP only; --wg requires UDP, so reverse mode uses MASQUE over HTTP/2
+      if (psiphonMode == "reverse" && (proto == "wg" || proto == "gool-classic")) {
+        // Psiphon carries TCP only; --wg and --gool-classic require UDP, so reverse mode uses MASQUE over HTTP/2
         proto = "masque"
       }
       when (proto) {
         "mim" -> args += "--mim"
         "gool" -> args += "--gool"
+        "gool-classic" -> args += "--gool-classic"
         "wg" -> args += "--wg"
         else -> args += "--masque"
       }
 
-      val forceHttp2 = settings.useHttp2 || upstreamSocksPort != null || psiphonMode == "reverse"
-      if (forceHttp2 && (proto == "masque" || proto == "mim" || proto == "gool")) {
+      val handshakeViaVal = settings.handshakeVia.trim()
+      val supportsHttp3Carrier = proto == "masque" || proto == "mim" || proto == "gool"
+      val useHandshakeVia = handshakeViaVal.isNotEmpty() &&
+        supportsHttp3Carrier &&
+        !settings.useHttp2 &&
+        psiphonMode != "reverse"
+      val forceHttp2 = if (useHandshakeVia) {
+        false
+      } else {
+        settings.useHttp2 || upstreamSocksPort != null || psiphonMode == "reverse"
+      }
+      if (forceHttp2 && supportsHttp3Carrier) {
         args += "--h2"
       }
 
       if (upstreamSocksPort != null) {
         args += listOf("--upstream", "socks5://127.0.0.1:$upstreamSocksPort")
+      }
+
+      if (useHandshakeVia) {
+        args += "--h3"
+        args += listOf("--handshake-via", handshakeViaVal)
+        if (psiphonMode == "off" && !handshakeViaVal.contains("://")) {
+          args += listOf("--psiphon-dir", File(aetherDir, "psiphon").absolutePath)
+          if (!psiphonBinaryPath.isNullOrBlank()) {
+            args += listOf("--psiphon-bin", psiphonBinaryPath)
+          }
+        }
       }
 
       when (psiphonMode) {
@@ -359,6 +393,25 @@ class AetherProcessManager(private val context: Context) {
 
       if (settings.peerEndpoint.isNotBlank()) {
         args += listOf("--peer", settings.peerEndpoint.trim())
+      }
+      if (proto == "gool") {
+        val nat64Val = settings.nat64.trim()
+        if (nat64Val.isNotEmpty() && !nat64Val.equals("auto", ignoreCase = true)) {
+          args += listOf("--nat64", if (nat64Val.equals("off", ignoreCase = true)) "off" else nat64Val)
+        }
+        if (settings.goolPeer.isNotBlank()) {
+          args += listOf("--gool-peer", settings.goolPeer.trim())
+        }
+      }
+      if (settings.exitLoc.isNotBlank()) {
+        args += listOf("--exit-loc", settings.exitLoc.trim())
+      }
+      val openerVal = settings.opener.trim().lowercase()
+      if (!forceHttp2 && supportsHttp3Carrier && openerVal in listOf("stun", "quic-v2", "off")) {
+        args += listOf("--opener", openerVal)
+      }
+      if (settings.insecure) {
+        args += "--insecure"
       }
       if (settings.masqueSni.isNotBlank()) {
         args += listOf("--masque-sni", settings.masqueSni.trim())

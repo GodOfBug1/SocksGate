@@ -361,6 +361,12 @@ class ConfigRepository(context: Context) {
         psiphonCdnIps = obj.optString("psiphonCdnIps", ""),
         psiphonCdnSni = obj.optString("psiphonCdnSni", ""),
         psiphonCdnSets = obj.optString("psiphonCdnSets", ""),
+        nat64 = obj.optString("nat64", "auto"),
+        goolPeer = obj.optString("goolPeer", ""),
+        exitLoc = obj.optString("exitLoc", ""),
+        handshakeVia = obj.optString("handshakeVia", ""),
+        opener = obj.optString("opener", "auto"),
+        insecure = obj.optBoolean("insecure", false),
       )
     }.getOrDefault(AetherSettings())
   }
@@ -391,6 +397,12 @@ class ConfigRepository(context: Context) {
       .put("psiphonCdnIps", s.psiphonCdnIps)
       .put("psiphonCdnSni", s.psiphonCdnSni)
       .put("psiphonCdnSets", s.psiphonCdnSets)
+      .put("nat64", s.nat64)
+      .put("goolPeer", s.goolPeer)
+      .put("exitLoc", s.exitLoc)
+      .put("handshakeVia", s.handshakeVia)
+      .put("opener", s.opener)
+      .put("insecure", s.insecure)
     prefs.edit().putString(KEY_AETHER_JSON, obj.toString()).apply()
   }
 
