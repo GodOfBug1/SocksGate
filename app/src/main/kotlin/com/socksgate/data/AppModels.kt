@@ -26,8 +26,21 @@ data class ProxySettings(
   val password: String = "",
 )
 
+enum class ConnectionMode(val id: String, val label: String) {
+  OPENVPN_ONLY("openvpn_only", "OpenVPN only"),
+  AETHER_OVER_OPENVPN("aether_over_openvpn", "Use Aether over OpenVPN"),
+  AETHER_ALONE("aether_alone", "Use Aether alone");
+
+  companion object {
+    fun fromId(id: String?, legacyAetherEnabled: Boolean = false): ConnectionMode =
+      entries.firstOrNull { it.id.equals(id, ignoreCase = true) }
+        ?: if (legacyAetherEnabled) AETHER_OVER_OPENVPN else OPENVPN_ONLY
+  }
+}
+
 data class AetherSettings(
   val enabled: Boolean = false,
+  val connectionMode: ConnectionMode = ConnectionMode.OPENVPN_ONLY,
   val protocol: String = "masque",
   val useHttp2: Boolean = true,
   val scanMode: String = "turbo",
@@ -78,6 +91,7 @@ data class EngineStatus(
   val bytesOut: Long = 0L,
   val errorMessage: String? = null,
   val aetherEnabled: Boolean = false,
+  val connectionMode: ConnectionMode = ConnectionMode.OPENVPN_ONLY,
   val vpnModeEnabled: Boolean = false,
   val stageLabel: String? = null,
 )

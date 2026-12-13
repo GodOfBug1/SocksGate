@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -51,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.socksgate.data.ConnectionMode
 import com.socksgate.data.EngineState
 import com.socksgate.data.LogStore
 import com.socksgate.ui.MainViewModel
@@ -105,33 +107,61 @@ fun MainNavigation(
     }
   }
 
-  val startEngineServiceNow: () -> Unit = {
-    val profile = viewModel.getSelectedProfile()
-    if (profile == null) {
-      scope.launch { snackbarHostState.showSnackbar("Please import an OpenVPN config first") }
+  BackHandler(enabled = drawerState.isOpen || currentDestination != AppDestination.HOME) {
+    if (drawerState.isOpen) {
+      scope.launch { drawerState.close() }
     } else {
-      val rawConfig = viewModel.readRawConfig(profile)
-      if (rawConfig == null) {
-        LogStore.e("Engine", "Config file missing for '${profile.name}'")
-        scope.launch { snackbarHostState.showSnackbar("Config file missing on disk") }
+      currentDestination = AppDestination.HOME
+    }
+  }
+
+  val startEngineServiceNow: () -> Unit = {
+    val mode = aetherSettings.connectionMode
+    if (mode == ConnectionMode.AETHER_ALONE) {
+      viewModel.clearConnectionCheck()
+      val intent = OpenVpnSocksService.createStartIntent(
+        context = context,
+        profileId = "aether_alone",
+        profileName = "Aether Core",
+        rawConfig = "",
+        username = "",
+        password = "",
+        listenAddress = proxySettings.listenAddress,
+        listenPort = proxySettings.listenPort,
+        socksUsername = proxySettings.username,
+        socksPassword = proxySettings.password,
+        vpnMode = proxySettings.vpnMode,
+        connectionMode = mode,
+      )
+      ContextCompat.startForegroundService(context, intent)
+    } else {
+      val profile = viewModel.getSelectedProfile()
+      if (profile == null) {
+        scope.launch { snackbarHostState.showSnackbar("Please import an OpenVPN config first") }
       } else {
-        viewModel.clearConnectionCheck()
-        val creds = viewModel.getCredentialsForConnection(profile.id)
-        val intent = OpenVpnSocksService.createStartIntent(
-          context = context,
-          profileId = profile.id,
-          profileName = profile.name,
-          rawConfig = rawConfig,
-          username = creds?.first ?: "",
-          password = creds?.second ?: "",
-          listenAddress = proxySettings.listenAddress,
-          listenPort = proxySettings.listenPort,
-          socksUsername = proxySettings.username,
-          socksPassword = proxySettings.password,
-          vpnMode = proxySettings.vpnMode,
-          aetherEnabled = aetherSettings.enabled,
-        )
-        ContextCompat.startForegroundService(context, intent)
+        val rawConfig = viewModel.readRawConfig(profile)
+        if (rawConfig == null) {
+          LogStore.e("Engine", "Config file missing for '${profile.name}'")
+          scope.launch { snackbarHostState.showSnackbar("Config file missing on disk") }
+        } else {
+          viewModel.clearConnectionCheck()
+          val creds = viewModel.getCredentialsForConnection(profile.id)
+          val intent = OpenVpnSocksService.createStartIntent(
+            context = context,
+            profileId = profile.id,
+            profileName = profile.name,
+            rawConfig = rawConfig,
+            username = creds?.first ?: "",
+            password = creds?.second ?: "",
+            listenAddress = proxySettings.listenAddress,
+            listenPort = proxySettings.listenPort,
+            socksUsername = proxySettings.username,
+            socksPassword = proxySettings.password,
+            vpnMode = proxySettings.vpnMode,
+            connectionMode = mode,
+          )
+          ContextCompat.startForegroundService(context, intent)
+        }
       }
     }
   }
@@ -178,13 +208,17 @@ fun MainNavigation(
   }
 
   val triggerEngineStart: () -> Unit = {
-    val profile = viewModel.getSelectedProfile()
-    if (profile == null) {
-      scope.launch { snackbarHostState.showSnackbar("Import a .ovpn config first") }
-    } else if (profile.requiresAuth && viewModel.getCredentialsForConnection(profile.id) == null) {
-      viewModel.openCredentialsEditor(profile, startAfterSave = true)
-    } else {
+    if (aetherSettings.connectionMode == ConnectionMode.AETHER_ALONE) {
       startWithNotificationCheck()
+    } else {
+      val profile = viewModel.getSelectedProfile()
+      if (profile == null) {
+        scope.launch { snackbarHostState.showSnackbar("Import a .ovpn config first") }
+      } else if (profile.requiresAuth && viewModel.getCredentialsForConnection(profile.id) == null) {
+        viewModel.openCredentialsEditor(profile, startAfterSave = true)
+      } else {
+        startWithNotificationCheck()
+      }
     }
   }
 
@@ -327,8 +361,7 @@ fun MainNavigation(
             connectionCheckResult = connectionCheckResult,
             isCheckingConnection = isCheckingConnection,
             onOpenConfigsClick = { currentDestination = AppDestination.OVPN_CONFIGS },
-            onToggleVpnMode = viewModel::setVpnMode,
-            onToggleAether = viewModel::setAetherEnabled,
+            onOpenAetherSettingsClick = { currentDestination = AppDestination.AETHER },
             onStartStopClick = {
               val isRunning = engineStatus.state == EngineState.CONNECTED ||
                 engineStatus.state == EngineState.CONNECTING ||
@@ -365,7 +398,7 @@ fun MainNavigation(
             settings = aetherSettings,
             isEngineRunning = isRunning,
             isRegistering = isRegisteringAether,
-            onSaveSettings = viewModel::saveAetherSettings,
+            onSaveSettings = { viewModel.saveAetherSettings(it, silent = true) },
             onGenerateWarpKeys = viewModel::generateWarpKeys,
             onRegisterIdentity = viewModel::registerAetherIdentity,
             onCopied = { msg ->
@@ -379,10 +412,12 @@ fun MainNavigation(
             engineStatus.state == EngineState.CONNECTING
           SettingsScreen(
             proxySettings = proxySettings,
+            aetherSettings = aetherSettings,
             isEngineRunning = isRunning,
-            onSaveSettings = viewModel::saveProxySettings,
-            onSavedSuccess = {
-              scope.launch { snackbarHostState.showSnackbar("SOCKS5 settings saved") }
+            onToggleVpnMode = viewModel::setVpnMode,
+            onSelectConnectionMode = viewModel::setConnectionMode,
+            onAutoSaveProxySettings = { addr, port, url, usr, pwd ->
+              viewModel.saveProxySettings(addr, port, url, usr, pwd, silent = true)
             },
             modifier = contentModifier,
           )

@@ -50,8 +50,8 @@ func NewNetStack(localIP string, mtu int, dnsList []string) (*NetStack, error) {
 	}
 	if mtu < 576 {
 		mtu = 576
-	} else if mtu > 1400 {
-		mtu = 1400
+	} else if mtu > 1500 {
+		mtu = 1500
 	}
 
 	var dnsAddrs []tcpip.Address
@@ -96,7 +96,7 @@ func NewNetStack(localIP string, mtu int, dnsList []string) (*NetStack, error) {
 	rcvRange := tcpip.TCPReceiveBufferSizeRangeOption{Min: 4 << 10, Default: 256 << 10, Max: 4 << 20}
 	_ = s.SetTransportProtocolOption(tcp.ProtocolNumber, &rcvRange)
 
-	ep := channel.New(1024, uint32(mtu), "")
+	ep := channel.New(2048, uint32(mtu), "")
 	if err := s.CreateNIC(nicID, ep); err != nil {
 		ep.Close()
 		s.Close()
@@ -261,10 +261,10 @@ func (n *NetStack) DialTCP(ctx context.Context, host string, port uint16) (net.C
 	return gonet.DialContextTCP(ctx, n.stack, raddr, ipv4.ProtocolNumber)
 }
 
-func (n *NetStack) DialUDP(ctx context.Context, host string, port uint16) (net.Conn, error) {
+func (n *NetStack) DialUDPResolved(ctx context.Context, host string, port uint16) (net.Conn, netip.Addr, error) {
 	ipAddr, err := n.ResolveHost(ctx, host)
 	if err != nil {
-		return nil, err
+		return nil, netip.Addr{}, err
 	}
 	laddr := tcpip.FullAddress{NIC: nicID, Addr: n.localAddr}
 	raddr := tcpip.FullAddress{
@@ -272,7 +272,16 @@ func (n *NetStack) DialUDP(ctx context.Context, host string, port uint16) (net.C
 		Addr: tcpip.AddrFrom4(ipAddr.As4()),
 		Port: port,
 	}
-	return gonet.DialUDP(n.stack, &laddr, &raddr, ipv4.ProtocolNumber)
+	conn, err := gonet.DialUDP(n.stack, &laddr, &raddr, ipv4.ProtocolNumber)
+	if err != nil {
+		return nil, netip.Addr{}, err
+	}
+	return conn, ipAddr, nil
+}
+
+func (n *NetStack) DialUDP(ctx context.Context, host string, port uint16) (net.Conn, error) {
+	conn, _, err := n.DialUDPResolved(ctx, host, port)
+	return conn, err
 }
 
 func buildDNSQuery(txID uint16, domain string) ([]byte, error) {

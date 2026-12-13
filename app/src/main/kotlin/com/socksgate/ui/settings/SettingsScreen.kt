@@ -1,5 +1,6 @@
 package com.socksgate.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,11 +11,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -22,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -29,29 +33,43 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import com.socksgate.data.AetherSettings
+import com.socksgate.data.ConnectionMode
 import com.socksgate.data.ProxySettings
 
 @Composable
 fun SettingsScreen(
   proxySettings: ProxySettings,
+  aetherSettings: AetherSettings,
   isEngineRunning: Boolean,
-  onSaveSettings: (
+  onToggleVpnMode: (Boolean) -> Unit,
+  onSelectConnectionMode: (ConnectionMode) -> Unit,
+  onAutoSaveProxySettings: (
     address: String,
     portText: String,
     checkUrlText: String,
     username: String,
     password: String,
   ) -> String?,
-  onSavedSuccess: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var address by remember(proxySettings.listenAddress) { mutableStateOf(proxySettings.listenAddress) }
-  var portText by remember(proxySettings.listenPort) { mutableStateOf(proxySettings.listenPort.toString()) }
-  var checkUrl by remember(proxySettings.checkUrl) { mutableStateOf(proxySettings.checkUrl) }
-  var username by remember(proxySettings.username) { mutableStateOf(proxySettings.username) }
-  var password by remember(proxySettings.password) { mutableStateOf(proxySettings.password) }
+  var address by remember { mutableStateOf(proxySettings.listenAddress) }
+  var portText by remember { mutableStateOf(proxySettings.listenPort.toString()) }
+  var checkUrl by remember { mutableStateOf(proxySettings.checkUrl) }
+  var username by remember { mutableStateOf(proxySettings.username) }
+  var password by remember { mutableStateOf(proxySettings.password) }
   var showPassword by remember { mutableStateOf(false) }
   var errorText by remember { mutableStateOf<String?>(null) }
+
+  fun autoSaveProxy(
+    nextAddress: String = address,
+    nextPort: String = portText,
+    nextCheckUrl: String = checkUrl,
+    nextUser: String = username,
+    nextPass: String = password,
+  ) {
+    errorText = onAutoSaveProxySettings(nextAddress, nextPort, nextCheckUrl, nextUser, nextPass)
+  }
 
   Column(
     modifier = modifier
@@ -60,6 +78,113 @@ fun SettingsScreen(
       .padding(horizontal = 16.dp, vertical = 12.dp),
     verticalArrangement = Arrangement.spacedBy(14.dp),
   ) {
+    // Card 1: Connection & Routing Mode
+    Card(
+      modifier = Modifier.fillMaxWidth(),
+      colors = CardDefaults.cardColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+      ),
+    ) {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Text(
+          text = "Connection & Routing Mode",
+          style = MaterialTheme.typography.titleMedium,
+          fontWeight = FontWeight.Bold,
+        )
+
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = if (proxySettings.vpnMode) "VPN Mode (Device-wide)" else "Proxy Mode (Chainable SOCKS5)",
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = FontWeight.Medium,
+            )
+            Text(
+              text = if (proxySettings.vpnMode) {
+                "Routes all device traffic via Android VpnService"
+              } else {
+                "No VpnService created; safe to chain in another VPN app"
+              },
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(
+            checked = proxySettings.vpnMode,
+            onCheckedChange = onToggleVpnMode,
+            enabled = !isEngineRunning,
+          )
+        }
+
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+        Text(
+          text = "Connection Mode",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
+
+        val modeOptions = listOf(
+          ConnectionMode.OPENVPN_ONLY to "OpenVPN → SOCKS5 directly",
+          ConnectionMode.AETHER_OVER_OPENVPN to when (aetherSettings.psiphonMode.lowercase()) {
+            "chain" -> "OpenVPN → WARP → Psiphon → SOCKS5"
+            "reverse" -> "OpenVPN → Psiphon → WARP → SOCKS5"
+            "only" -> "OpenVPN → Psiphon → SOCKS5"
+            else -> "OpenVPN → Aether (${aetherSettings.protocol.uppercase()}) → SOCKS5"
+          },
+          ConnectionMode.AETHER_ALONE to "Aether (${aetherSettings.protocol.uppercase()}) → SOCKS5 directly (no OpenVPN needed)",
+        )
+
+        modeOptions.forEach { (mode, description) ->
+          val selected = aetherSettings.connectionMode == mode
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clickable(enabled = !isEngineRunning) { onSelectConnectionMode(mode) }
+              .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            RadioButton(
+              selected = selected,
+              onClick = { onSelectConnectionMode(mode) },
+              enabled = !isEngineRunning,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = mode.label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+              )
+              Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+          }
+        }
+
+        if (isEngineRunning) {
+          Text(
+            text = "Stop engine to change connection or VPN mode.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.tertiary,
+          )
+        }
+      }
+    }
+
+    // Card 2: SOCKS5 Proxy Listener
     Card(
       modifier = Modifier.fillMaxWidth(),
       colors = CardDefaults.cardColors(
@@ -78,7 +203,7 @@ fun SettingsScreen(
           fontWeight = FontWeight.Bold,
         )
         Text(
-          text = "Configure the local address, port, and optional username/password authentication for the SOCKS5 proxy.",
+          text = "Changes save automatically. Settings take effect on the next engine start.",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -87,7 +212,7 @@ fun SettingsScreen(
           value = address,
           onValueChange = {
             address = it
-            errorText = null
+            autoSaveProxy(nextAddress = it)
           },
           label = { Text("Listening Address") },
           placeholder = { Text("127.0.0.1") },
@@ -99,14 +224,14 @@ fun SettingsScreen(
           AssistChip(
             onClick = {
               address = "127.0.0.1"
-              errorText = null
+              autoSaveProxy(nextAddress = "127.0.0.1")
             },
             label = { Text("127.0.0.1 (Local)") },
           )
           AssistChip(
             onClick = {
               address = "0.0.0.0"
-              errorText = null
+              autoSaveProxy(nextAddress = "0.0.0.0")
             },
             label = { Text("0.0.0.0 (LAN)") },
           )
@@ -117,7 +242,7 @@ fun SettingsScreen(
           onValueChange = { input ->
             if (input.all { it.isDigit() } && input.length <= 5) {
               portText = input
-              errorText = null
+              autoSaveProxy(nextPort = input)
             }
           },
           label = { Text("Listening Port") },
@@ -131,7 +256,7 @@ fun SettingsScreen(
           value = username,
           onValueChange = {
             username = it
-            errorText = null
+            autoSaveProxy(nextUser = it)
           },
           label = { Text("SOCKS5 Username (optional)") },
           placeholder = { Text("Leave blank for no auth") },
@@ -143,7 +268,7 @@ fun SettingsScreen(
           value = password,
           onValueChange = {
             password = it
-            errorText = null
+            autoSaveProxy(nextPass = it)
           },
           label = { Text("SOCKS5 Password (optional)") },
           placeholder = { Text("Leave blank for no auth") },
@@ -168,7 +293,7 @@ fun SettingsScreen(
           value = checkUrl,
           onValueChange = {
             checkUrl = it
-            errorText = null
+            autoSaveProxy(nextCheckUrl = it)
           },
           label = { Text("Connection Check URL") },
           placeholder = { Text("https://cp.cloudflare.com") },
@@ -190,21 +315,6 @@ fun SettingsScreen(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.tertiary,
           )
-        }
-
-        Button(
-          onClick = {
-            val validationError = onSaveSettings(address, portText, checkUrl, username, password)
-            if (validationError != null) {
-              errorText = validationError
-            } else {
-              errorText = null
-              onSavedSuccess()
-            }
-          },
-          modifier = Modifier.fillMaxWidth(),
-        ) {
-          Text("Save Settings")
         }
       }
     }
