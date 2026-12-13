@@ -402,3 +402,85 @@ func TestSocks5AuthAndUdpAssociate(t *testing.T) {
 		t.Fatalf("unexpected UDP payload: %q", rbuf[10:rn])
 	}
 }
+
+func TestSocks5UdpAssociateQuicSizedAndDomain(t *testing.T) {
+	router, _ := startTestTunnelPair(t, "10.8.0.2", "1.1.1.1", "198.51.100.20")
+
+	srv, err := StartSocks5Server("127.0.0.1:0", router.client, "", "")
+	if err != nil {
+		t.Fatalf("StartSocks5Server: %v", err)
+	}
+	defer srv.Close()
+
+	ctrl, err := net.Dial("tcp", srv.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ctrl.Close()
+
+	_, _ = ctrl.Write([]byte{0x05, 0x01, 0x00})
+	var m [2]byte
+	if _, err := io.ReadFull(ctrl, m[:]); err != nil || m[0] != 0x05 || m[1] != 0x00 {
+		t.Fatalf("no-auth reply failed: %v err=%v", m, err)
+	}
+
+	_, _ = ctrl.Write([]byte{0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
+	var udpReply [10]byte
+	if _, err := io.ReadFull(ctrl, udpReply[:]); err != nil {
+		t.Fatalf("UDP ASSOCIATE reply: %v", err)
+	}
+	if udpReply[1] != 0x00 {
+		t.Fatalf("UDP ASSOCIATE rejected: %d", udpReply[1])
+	}
+	relayPort := binary.BigEndian.Uint16(udpReply[8:10])
+	relayIP := net.IPv4(udpReply[4], udpReply[5], udpReply[6], udpReply[7])
+
+	uc, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: relayIP, Port: int(relayPort)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uc.Close()
+
+	// 1. Multiple 1350-byte QUIC-sized datagrams
+	for i := 0; i < 4; i++ {
+		quicPayload := bytes.Repeat([]byte{byte('A' + i)}, 1350)
+		pkt := make([]byte, 10+len(quicPayload))
+		pkt[3] = atypIPv4
+		copy(pkt[4:8], []byte{198, 51, 100, 20})
+		binary.BigEndian.PutUint16(pkt[8:10], 9001)
+		copy(pkt[10:], quicPayload)
+		if _, err := uc.Write(pkt); err != nil {
+			t.Fatalf("write QUIC datagram %d: %v", i, err)
+		}
+		rbuf := make([]byte, 2048)
+		_ = uc.SetReadDeadline(time.Now().Add(3 * time.Second))
+		rn, err := uc.Read(rbuf)
+		if err != nil {
+			t.Fatalf("read QUIC datagram %d: %v", i, err)
+		}
+		if rn != 10+len(quicPayload) || rbuf[3] != atypIPv4 || !bytes.Equal(rbuf[10:rn], quicPayload) {
+			t.Fatalf("unexpected QUIC echo %d: len=%d atyp=%d", i, rn, rbuf[3])
+		}
+	}
+
+	// 2. Domain-addressed UDP datagram returns IPv4-framed reply
+	domain := "example.test"
+	domPayload := []byte("domain-udp-quic")
+	domPkt := make([]byte, 0, 7+len(domain)+len(domPayload))
+	domPkt = append(domPkt, 0x00, 0x00, 0x00, atypDomain, byte(len(domain)))
+	domPkt = append(domPkt, []byte(domain)...)
+	domPkt = append(domPkt, byte(9001>>8), byte(9001&0xFF))
+	domPkt = append(domPkt, domPayload...)
+	if _, err := uc.Write(domPkt); err != nil {
+		t.Fatalf("write domain UDP datagram: %v", err)
+	}
+	rbuf := make([]byte, 2048)
+	_ = uc.SetReadDeadline(time.Now().Add(3 * time.Second))
+	rn, err := uc.Read(rbuf)
+	if err != nil {
+		t.Fatalf("read domain UDP reply: %v", err)
+	}
+	if rbuf[3] != atypIPv4 || !bytes.Equal(rbuf[4:8], []byte{198, 51, 100, 20}) || string(rbuf[10:rn]) != string(domPayload) {
+		t.Fatalf("unexpected domain UDP reply: len=%d atyp=%d src=%v payload=%q", rn, rbuf[3], rbuf[4:8], rbuf[10:rn])
+	}
+}

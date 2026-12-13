@@ -11,7 +11,7 @@ Repository: [https://github.com/GodOfBug1/SocksGate](https://github.com/GodOfBug
 ## Features
 
 - **OpenVPN Core (`schwabe/ics-openvpn` v0.7.69)**: Uses native OpenVPN 2.7 binaries (`libovpnexec.so` + `libopenvpn.so`) with management-socket IPC and Unix socketpair bridging so diverse `.ovpn` configs (TLS-auth/TLS-crypt, custom ciphers, TCP/UDP, inline certificates) connect reliably.
-- **Local SOCKS5 Proxy (Proxy Mode)**: Exposes the OpenVPN tunnel via an in-process userspace IPv4/TCP/UDP-DNS stack (`UserspaceNetStack`) and RFC 1928 SOCKS5 server without acquiring Android's `VpnService`.
+- **Local SOCKS5 Proxy (Proxy Mode)**: Exposes the OpenVPN tunnel via a native `gVisor netstack` userspace TCP/UDP/DNS stack (`libnetstack.so`) with full RFC 1928 TCP `CONNECT` and UDP `UDP ASSOCIATE` support—allowing Aether HTTP/3 (QUIC) and UDP traffic over OpenVPN without acquiring Android's `VpnService`.
 - **Optional VPN Mode**: Toggle between **Proxy Mode (Chainable SOCKS5)** and **VPN Mode (Device-wide)** directly from the Home screen.
 - **Aether Core Chaining (`CluvexStudio/Aether` v2.5.0)**: Optionally chain Cloudflare WARP (`masque`, `mim`, `gool`, `gool-classic`, `wg`) with Gool NAT64 outbound country selection (`NL`, `GB`, `FI`, `US` via `--nat64`), `--handshake-via`, `--opener`, `--exit-loc`, and built-in **Psiphon** (`--psiphon`, `--psiphon-reverse`, `--psiphon-only`) on top of the OpenVPN tunnel (`OpenVPN → Aether → SOCKS5`). Default scan mode is `turbo` with MASQUE SNI `www.cloudflare.com`.
 - **Dedicated Navigation Pages**:

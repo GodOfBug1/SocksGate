@@ -238,7 +238,7 @@ fun AetherSettingsScreen(
           Column(modifier = Modifier.weight(1f)) {
             Text("MASQUE over HTTP/2 (--h2)", style = MaterialTheme.typography.bodyMedium)
             Text(
-              text = "Uses TCP 443 carrier (auto-enabled when chained over OpenVPN)",
+              text = "Uses TCP 443 carrier. Turn OFF to use HTTP/3 (QUIC/UDP) over OpenVPN SOCKS5 UDP relay",
               style = MaterialTheme.typography.bodySmall,
               color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

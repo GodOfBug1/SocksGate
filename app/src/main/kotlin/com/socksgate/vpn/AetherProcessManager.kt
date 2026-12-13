@@ -345,10 +345,10 @@ class AetherProcessManager(private val context: Context) {
       val forceHttp2 = if (useHandshakeVia) {
         false
       } else {
-        settings.useHttp2 || upstreamSocksPort != null || psiphonMode == "reverse"
+        settings.useHttp2 || psiphonMode == "reverse"
       }
-      if (forceHttp2 && supportsHttp3Carrier) {
-        args += "--h2"
+      if (supportsHttp3Carrier) {
+        args += if (forceHttp2) "--h2" else "--h3"
       }
 
       if (upstreamSocksPort != null) {
@@ -356,7 +356,6 @@ class AetherProcessManager(private val context: Context) {
       }
 
       if (useHandshakeVia) {
-        args += "--h3"
         args += listOf("--handshake-via", handshakeViaVal)
         if (psiphonMode == "off" && !handshakeViaVal.contains("://")) {
           args += listOf("--psiphon-dir", File(aetherDir, "psiphon").absolutePath)

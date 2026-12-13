@@ -2,6 +2,8 @@ package com.socksgate.vpn
 
 import com.socksgate.data.ProxySettings
 import java.io.DataInputStream
+import java.net.DatagramPacket
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -247,6 +249,100 @@ class Socks5ProxyServerTest {
       proxy.stop()
       echoServer.close()
       echoExecutor.shutdownNow()
+      echoThread.interrupt()
+    }
+  }
+
+  @Test
+  fun relaysUdpAssociateDirectAndChainedWithAuth() {
+    val udpEcho = DatagramSocket(0, InetAddress.getByName("127.0.0.1"))
+    val echoThread = Thread {
+      val buf = ByteArray(2048)
+      val pkt = DatagramPacket(buf, buf.size)
+      while (!udpEcho.isClosed) {
+        try {
+          pkt.length = buf.size
+          udpEcho.receive(pkt)
+          udpEcho.send(DatagramPacket(pkt.data, pkt.length, pkt.socketAddress))
+        } catch (_: Exception) {
+          break
+        }
+      }
+    }.apply { isDaemon = true; start() }
+
+    val backendProxy = Socks5ProxyServer(
+      listenAddress = "127.0.0.1",
+      listenPort = 0,
+      onTraffic = { _, _ -> },
+      onConnOpened = {},
+      onConnClosed = {},
+    )
+    backendProxy.start()
+
+    val frontendProxy = Socks5ProxyServer(
+      listenAddress = "127.0.0.1",
+      listenPort = 0,
+      dialer = Socks5UpstreamDialer("127.0.0.1", backendProxy.boundPort),
+      authUsername = "alice",
+      authPassword = "secret",
+      onTraffic = { _, _ -> },
+      onConnOpened = {},
+      onConnClosed = {},
+    )
+    frontendProxy.start()
+
+    try {
+      Socket("127.0.0.1", frontendProxy.boundPort).use { ctrl ->
+        val out = ctrl.getOutputStream()
+        val inp = DataInputStream(ctrl.getInputStream())
+
+        // Authenticate
+        out.write(byteArrayOf(0x05, 0x01, 0x02))
+        out.flush()
+        val m = ByteArray(2)
+        inp.readFully(m)
+        assertArrayEquals(byteArrayOf(0x05, 0x02), m)
+
+        val u = "alice".toByteArray()
+        val p = "secret".toByteArray()
+        out.write(byteArrayOf(0x01, u.size.toByte()) + u + byteArrayOf(p.size.toByte()) + p)
+        out.flush()
+        val ar = ByteArray(2)
+        inp.readFully(ar)
+        assertArrayEquals(byteArrayOf(0x01, 0x00), ar)
+
+        // UDP ASSOCIATE
+        out.write(byteArrayOf(0x05, 0x03, 0x00, 0x01, 0, 0, 0, 0, 0, 0))
+        out.flush()
+        val resp = ByteArray(10)
+        inp.readFully(resp)
+        assertEquals(0x00, resp[1].toInt() and 0xFF)
+        val relayIp = InetAddress.getByAddress(resp.copyOfRange(4, 8))
+        val relayPort = ((resp[8].toInt() and 0xFF) shl 8) or (resp[9].toInt() and 0xFF)
+
+        DatagramSocket().use { clientUdp ->
+          clientUdp.soTimeout = 3000
+          val payload = "hello-udp-chained-quic".toByteArray()
+          val echoPort = udpEcho.localPort
+          val pkt = byteArrayOf(
+            0x00, 0x00, 0x00, 0x01,
+            127, 0, 0, 1,
+            ((echoPort ushr 8) and 0xFF).toByte(),
+            (echoPort and 0xFF).toByte(),
+          ) + payload
+          clientUdp.send(DatagramPacket(pkt, pkt.size, relayIp, relayPort))
+
+          val recvBuf = ByteArray(2048)
+          val recvPkt = DatagramPacket(recvBuf, recvBuf.size)
+          clientUdp.receive(recvPkt)
+          assertEquals(10 + payload.size, recvPkt.length)
+          assertArrayEquals(payload, recvBuf.copyOfRange(10, recvPkt.length))
+        }
+      }
+    } finally {
+      frontendProxy.stop()
+      backendProxy.stop()
+      udpEcho.close()
       echoThread.interrupt()
     }
   }

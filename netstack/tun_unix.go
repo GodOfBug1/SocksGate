@@ -56,8 +56,8 @@ func receiveTunFd(ctlSockPath string, onListening func()) (int, error) {
 }
 
 func pumpTunFd(ctx context.Context, tunFd int, ns *NetStack, onFatal func(error)) {
-	_ = syscall.SetsockoptInt(tunFd, syscall.SOL_SOCKET, syscall.SO_RCVBUF, 1024*1024)
-	_ = syscall.SetsockoptInt(tunFd, syscall.SOL_SOCKET, syscall.SO_SNDBUF, 1024*1024)
+	_ = syscall.SetsockoptInt(tunFd, syscall.SOL_SOCKET, syscall.SO_RCVBUF, 2*1024*1024)
+	_ = syscall.SetsockoptInt(tunFd, syscall.SOL_SOCKET, syscall.SO_SNDBUF, 2*1024*1024)
 
 	var firstRx atomic.Bool
 	var firstTx atomic.Bool

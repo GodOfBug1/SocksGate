@@ -233,19 +233,33 @@ func (s *Socks5Server) handleConnect(client net.Conn, targetHost string, targetP
 	wg.Wait()
 }
 
+type udpFlow struct {
+	conn       net.Conn
+	lastActive atomic.Int64
+}
+
 func (s *Socks5Server) handleUDPAssociate(ctrl net.Conn) {
 	_ = ctrl.SetDeadline(time.Time{})
 
 	host, _, err := net.SplitHostPort(ctrl.LocalAddr().String())
-	if err != nil {
+	if err != nil || host == "" || host == "0.0.0.0" || host == "::" {
 		host = "127.0.0.1"
 	}
-	udpConn, err := net.ListenPacket("udp", net.JoinHostPort(host, "0"))
+	network := "udp4"
+	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+		network = "udp6"
+	}
+	udpConn, err := net.ListenPacket(network, net.JoinHostPort(host, "0"))
 	if err != nil {
 		_ = sendSocksReply(ctrl, repGeneralFailure, nil)
 		return
 	}
 	defer udpConn.Close()
+
+	if uc, ok := udpConn.(*net.UDPConn); ok {
+		_ = uc.SetReadBuffer(2 * 1024 * 1024)
+		_ = uc.SetWriteBuffer(2 * 1024 * 1024)
+	}
 
 	udpAddr, _ := udpConn.LocalAddr().(*net.UDPAddr)
 	if err := sendSocksReply(ctrl, repSucceeded, udpAddr); err != nil {
@@ -268,11 +282,11 @@ func (s *Socks5Server) handleUDPAssociate(ctrl net.Conn) {
 		target string
 	}
 	var mu sync.Mutex
-	flows := make(map[peerKey]net.Conn)
+	flows := make(map[peerKey]*udpFlow)
 	defer func() {
 		mu.Lock()
-		for _, c := range flows {
-			_ = c.Close()
+		for _, f := range flows {
+			_ = f.conn.Close()
 		}
 		mu.Unlock()
 	}()
@@ -302,46 +316,74 @@ func (s *Socks5Server) handleUDPAssociate(ctrl net.Conn) {
 		}
 
 		mu.Lock()
-		tunnelUDP, exists := flows[key]
-		if !exists {
-			dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
-			c, dialErr := s.stack.DialUDP(dialCtx, dstHost, dstPort)
-			dialCancel()
-			if dialErr != nil {
-				mu.Unlock()
-				continue
-			}
-			tunnelUDP = c
-			flows[key] = c
-
-			rawHeader := append([]byte(nil), buf[:3+hdrLen]...)
-			clientUDPAddr := srcAddr
-			go func(r net.Conn, hdr []byte, replyTo net.Addr, k peerKey) {
-				defer func() {
-					_ = r.Close()
-					mu.Lock()
-					delete(flows, k)
-					mu.Unlock()
-				}()
-				rbuf := make([]byte, 64*1024)
-				for {
-					_ = r.SetReadDeadline(time.Now().Add(60 * time.Second))
-					rn, rerr := r.Read(rbuf)
-					if rerr != nil {
-						return
-					}
-					s.bytesIn.Add(int64(rn))
-					pkt := make([]byte, len(hdr)+rn)
-					copy(pkt, hdr)
-					copy(pkt[len(hdr):], rbuf[:rn])
-					_, _ = udpConn.WriteTo(pkt, replyTo)
-				}
-			}(c, rawHeader, clientUDPAddr, key)
-		}
+		flow, exists := flows[key]
 		mu.Unlock()
 
-		_ = tunnelUDP.SetWriteDeadline(time.Now().Add(5 * time.Second))
-		_, _ = tunnelUDP.Write(payload)
+		if !exists {
+			dialCtx, dialCancel := context.WithTimeout(ctx, 5*time.Second)
+			c, resolvedIP, dialErr := s.stack.DialUDPResolved(dialCtx, dstHost, dstPort)
+			dialCancel()
+			if dialErr != nil {
+				log.Printf("WARN UDP %s:%d failed: %v", dstHost, dstPort, dialErr)
+				continue
+			}
+
+			newFlow := &udpFlow{conn: c}
+			newFlow.lastActive.Store(time.Now().UnixNano())
+
+			mu.Lock()
+			if existing, ok := flows[key]; ok {
+				flow = existing
+				mu.Unlock()
+				_ = c.Close()
+			} else {
+				flows[key] = newFlow
+				flow = newFlow
+				mu.Unlock()
+
+				ip4 := resolvedIP.As4()
+				replyHdr := []byte{
+					0x00, 0x00, 0x00, atypIPv4,
+					ip4[0], ip4[1], ip4[2], ip4[3],
+					byte(dstPort >> 8), byte(dstPort & 0xFF),
+				}
+				clientUDPAddr := srcAddr
+				go func(f *udpFlow, hdr []byte, replyTo net.Addr, k peerKey) {
+					defer func() {
+						_ = f.conn.Close()
+						mu.Lock()
+						if flows[k] == f {
+							delete(flows, k)
+						}
+						mu.Unlock()
+					}()
+					rbuf := make([]byte, 64*1024)
+					for {
+						_ = f.conn.SetReadDeadline(time.Now().Add(30 * time.Second))
+						rn, rerr := f.conn.Read(rbuf)
+						if rerr != nil {
+							if ne, ok := rerr.(net.Error); ok && ne.Timeout() && ctx.Err() == nil {
+								last := time.Unix(0, f.lastActive.Load())
+								if time.Since(last) < 5*time.Minute {
+									continue
+								}
+							}
+							return
+						}
+						f.lastActive.Store(time.Now().UnixNano())
+						s.bytesIn.Add(int64(rn))
+						pkt := make([]byte, len(hdr)+rn)
+						copy(pkt, hdr)
+						copy(pkt[len(hdr):], rbuf[:rn])
+						_, _ = udpConn.WriteTo(pkt, replyTo)
+					}
+				}(newFlow, replyHdr, clientUDPAddr, key)
+			}
+		}
+
+		flow.lastActive.Store(time.Now().UnixNano())
+		_ = flow.conn.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_, _ = flow.conn.Write(payload)
 	}
 }
 
