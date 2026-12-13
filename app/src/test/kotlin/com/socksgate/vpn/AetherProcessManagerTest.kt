@@ -1,6 +1,7 @@
 package com.socksgate.vpn
 
 import com.socksgate.data.AetherSettings
+import com.socksgate.data.ConnectionMode
 import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -305,5 +306,31 @@ class AetherProcessManagerTest {
     org.junit.Assert.assertFalse(goolArgs.contains("--h2"))
     assertTrue(goolArgs.contains("--nat64"))
     assertTrue(goolArgs.contains("GB"))
+  }
+
+  @Test
+  fun resolvesConnectionModeAndBuildsAetherAloneArgs() {
+    assertEquals(ConnectionMode.OPENVPN_ONLY, ConnectionMode.fromId(null, legacyAetherEnabled = false))
+    assertEquals(ConnectionMode.AETHER_OVER_OPENVPN, ConnectionMode.fromId(null, legacyAetherEnabled = true))
+    assertEquals(ConnectionMode.AETHER_ALONE, ConnectionMode.fromId("aether_alone", legacyAetherEnabled = false))
+
+    val standaloneArgs = AetherProcessManager.buildArgs(
+      binaryPath = "/data/app/libaether.so",
+      aetherDir = File("/tmp/aether"),
+      settings = AetherSettings(
+        enabled = true,
+        connectionMode = ConnectionMode.AETHER_ALONE,
+        protocol = "masque",
+        useHttp2 = false,
+      ),
+      upstreamSocksPort = null,
+      bindAddress = "127.0.0.1",
+      bindPort = 10810,
+    )
+    assertTrue(standaloneArgs.contains("--masque"))
+    assertTrue(standaloneArgs.contains("--h3"))
+    assertTrue(standaloneArgs.contains("--bind"))
+    assertTrue(standaloneArgs.contains("127.0.0.1:10810"))
+    org.junit.Assert.assertFalse(standaloneArgs.contains("--upstream"))
   }
 }

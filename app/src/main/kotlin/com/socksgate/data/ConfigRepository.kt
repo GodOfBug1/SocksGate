@@ -256,10 +256,17 @@ class ConfigRepository(context: Context) {
     saveAetherSettings(settings)
   }
 
-  fun setAetherEnabled(enabled: Boolean) {
-    val updated = _aetherSettings.value.copy(enabled = enabled)
+  fun setConnectionMode(mode: ConnectionMode) {
+    val updated = _aetherSettings.value.copy(
+      connectionMode = mode,
+      enabled = mode != ConnectionMode.OPENVPN_ONLY,
+    )
     _aetherSettings.value = updated
     saveAetherSettings(updated)
+  }
+
+  fun setAetherEnabled(enabled: Boolean) {
+    setConnectionMode(if (enabled) ConnectionMode.AETHER_OVER_OPENVPN else ConnectionMode.OPENVPN_ONLY)
   }
 
   private fun loadProfiles(): List<OvpnProfile> {
@@ -336,8 +343,14 @@ class ConfigRepository(context: Context) {
     val raw = prefs.getString(KEY_AETHER_JSON, null) ?: return AetherSettings()
     return runCatching {
       val obj = JSONObject(raw)
+      val legacyEnabled = obj.optBoolean("enabled", false)
+      val mode = ConnectionMode.fromId(
+        obj.optString("connectionMode", "").ifBlank { null },
+        legacyEnabled,
+      )
       AetherSettings(
-        enabled = obj.optBoolean("enabled", false),
+        enabled = mode != ConnectionMode.OPENVPN_ONLY,
+        connectionMode = mode,
         protocol = obj.optString("protocol", "masque"),
         useHttp2 = obj.optBoolean("useHttp2", true),
         scanMode = obj.optString("scanMode", "turbo"),
@@ -373,7 +386,8 @@ class ConfigRepository(context: Context) {
 
   private fun saveAetherSettings(s: AetherSettings) {
     val obj = JSONObject()
-      .put("enabled", s.enabled)
+      .put("enabled", s.connectionMode != ConnectionMode.OPENVPN_ONLY)
+      .put("connectionMode", s.connectionMode.id)
       .put("protocol", s.protocol)
       .put("useHttp2", s.useHttp2)
       .put("scanMode", s.scanMode)

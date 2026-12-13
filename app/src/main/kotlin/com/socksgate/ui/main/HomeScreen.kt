@@ -46,6 +46,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.socksgate.R
 import com.socksgate.data.AetherSettings
+import com.socksgate.data.ConnectionMode
 import com.socksgate.data.EngineState
 import com.socksgate.data.EngineStatus
 import com.socksgate.data.OvpnProfile
@@ -63,8 +64,7 @@ fun HomeScreen(
   connectionCheckResult: ConnectionCheckResult?,
   isCheckingConnection: Boolean,
   onOpenConfigsClick: () -> Unit,
-  onToggleVpnMode: (Boolean) -> Unit,
-  onToggleAether: (Boolean) -> Unit,
+  onOpenAetherSettingsClick: () -> Unit,
   onStartStopClick: () -> Unit,
   onCheckConnectionClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -83,17 +83,67 @@ fun HomeScreen(
       selectedProfile = selectedProfile,
       connectionCheckResult = connectionCheckResult,
       isCheckingConnection = isCheckingConnection,
-      onToggleVpnMode = onToggleVpnMode,
-      onToggleAether = onToggleAether,
       onStartStopClick = onStartStopClick,
       onCheckConnectionClick = onCheckConnectionClick,
     )
 
-    ActiveProfileCard(
-      selectedProfile = selectedProfile,
-      profileCount = profileCount,
-      onOpenConfigsClick = onOpenConfigsClick,
-    )
+    if (aetherSettings.connectionMode == ConnectionMode.AETHER_ALONE) {
+      AetherAloneCard(
+        aetherSettings = aetherSettings,
+        onOpenAetherSettingsClick = onOpenAetherSettingsClick,
+      )
+    } else {
+      ActiveProfileCard(
+        selectedProfile = selectedProfile,
+        profileCount = profileCount,
+        onOpenConfigsClick = onOpenConfigsClick,
+      )
+    }
+  }
+}
+
+@Composable
+private fun AetherAloneCard(
+  aetherSettings: AetherSettings,
+  onOpenAetherSettingsClick: () -> Unit,
+) {
+  Card(
+    modifier = Modifier.fillMaxWidth(),
+    colors = CardDefaults.cardColors(
+      containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+    ),
+  ) {
+    Row(
+      modifier = Modifier
+        .fillMaxWidth()
+        .padding(16.dp),
+      verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Icon(
+        painter = painterResource(R.drawable.ic_vpn),
+        contentDescription = null,
+        tint = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.size(26.dp),
+      )
+      Column(modifier = Modifier.weight(1f)) {
+        Text(
+          text = "Connection Mode: Use Aether alone",
+          style = MaterialTheme.typography.titleSmall,
+          fontWeight = FontWeight.SemiBold,
+        )
+        Text(
+          text = "Protocol: ${aetherSettings.protocol.uppercase()} • No OpenVPN config needed",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          maxLines = 1,
+          overflow = TextOverflow.Ellipsis,
+        )
+      }
+      FilledTonalButton(onClick = onOpenAetherSettingsClick) {
+        Text("Aether")
+      }
+    }
   }
 }
 
@@ -167,11 +217,10 @@ private fun EngineControlCard(
   selectedProfile: OvpnProfile?,
   connectionCheckResult: ConnectionCheckResult?,
   isCheckingConnection: Boolean,
-  onToggleVpnMode: (Boolean) -> Unit,
-  onToggleAether: (Boolean) -> Unit,
   onStartStopClick: () -> Unit,
   onCheckConnectionClick: () -> Unit,
 ) {
+  val isAetherAlone = aetherSettings.connectionMode == ConnectionMode.AETHER_ALONE
   val isRunning = engineStatus.state == EngineState.CONNECTED ||
     engineStatus.state == EngineState.CONNECTING ||
     engineStatus.state == EngineState.DISCONNECTING
@@ -237,7 +286,11 @@ private fun EngineControlCard(
             EngineState.CONNECTED ->
               engineStatus.stageLabel ?: (selectedProfile?.name ?: "Connected")
             EngineState.DISCONNECTED, EngineState.ERROR ->
-              selectedProfile?.name ?: "No profile selected"
+              if (isAetherAlone) {
+                "Aether alone (${aetherSettings.protocol.uppercase()})"
+              } else {
+                selectedProfile?.name ?: "No profile selected"
+              }
           }
           Text(
             text = statusDetail,
@@ -300,70 +353,15 @@ private fun EngineControlCard(
         )
       }
 
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = if (proxySettings.vpnMode) "VPN Mode (Device-wide)" else "Proxy Mode (Chainable SOCKS5)",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-          )
-          Text(
-            text = if (proxySettings.vpnMode) {
-              "Routes all device traffic via Android VpnService"
-            } else {
-              "No VpnService created; safe to chain in another VPN app"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Switch(
-          checked = proxySettings.vpnMode,
-          onCheckedChange = onToggleVpnMode,
-          enabled = !isRunning,
-        )
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(modifier = Modifier.weight(1f)) {
-          Text(
-            text = "Use Aether Core (WARP MASQUE)",
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = FontWeight.Medium,
-          )
-          Text(
-            text = if (aetherSettings.enabled) {
-              when (aetherSettings.psiphonMode.lowercase()) {
-                "chain" -> "OpenVPN → WARP → Psiphon → SOCKS5"
-                "reverse" -> "OpenVPN → Psiphon → WARP → SOCKS5"
-                "only" -> "OpenVPN → Psiphon → SOCKS5"
-                else -> "OpenVPN → Aether (${aetherSettings.protocol.uppercase()}) → SOCKS5"
-              }
-            } else {
-              "OpenVPN → SOCKS5 directly"
-            },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Switch(
-          checked = aetherSettings.enabled,
-          onCheckedChange = onToggleAether,
-          enabled = !isRunning,
-        )
-      }
+      Text(
+        text = "${if (proxySettings.vpnMode) "VPN Mode" else "Proxy Mode"} • ${aetherSettings.connectionMode.label}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
 
       Button(
         onClick = onStartStopClick,
-        enabled = isRunning || selectedProfile != null,
+        enabled = isRunning || isAetherAlone || selectedProfile != null,
         colors = if (isRunning) {
           ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
         } else {

@@ -14,6 +14,7 @@ import com.socksgate.MainActivity
 import com.socksgate.R
 import com.socksgate.data.AetherSettings
 import com.socksgate.data.ConfigRepository
+import com.socksgate.data.ConnectionMode
 import com.socksgate.data.EngineState
 import com.socksgate.data.LogStore
 import com.socksgate.data.OvpnParser
@@ -33,6 +34,7 @@ class OpenVpnSocksService : Service() {
   private var socksPassword: String = ""
   private var vpnMode: Boolean = false
   private var aetherEnabled: Boolean = false
+  private var connectionMode: ConnectionMode = ConnectionMode.OPENVPN_ONLY
   private var vpnServiceStarted: Boolean = false
 
   override fun onBind(intent: Intent?): IBinder? = null
@@ -50,9 +52,17 @@ class OpenVpnSocksService : Service() {
         return START_NOT_STICKY
       }
       ACTION_START -> {
-        val profileId = intent.getStringExtra(EXTRA_PROFILE_ID) ?: return START_NOT_STICKY
-        val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME) ?: "OpenVPN"
-        val rawConfig = intent.getStringExtra(EXTRA_RAW_CONFIG) ?: return START_NOT_STICKY
+        connectionMode = ConnectionMode.fromId(
+          intent.getStringExtra(EXTRA_CONNECTION_MODE),
+          intent.getBooleanExtra(EXTRA_AETHER_ENABLED, false),
+        )
+        aetherEnabled = connectionMode != ConnectionMode.OPENVPN_ONLY
+        val profileId = intent.getStringExtra(EXTRA_PROFILE_ID)
+          ?: if (connectionMode == ConnectionMode.AETHER_ALONE) "aether_alone" else return START_NOT_STICKY
+        val profileName = intent.getStringExtra(EXTRA_PROFILE_NAME)
+          ?: if (connectionMode == ConnectionMode.AETHER_ALONE) "Aether Core" else "OpenVPN"
+        val rawConfig = intent.getStringExtra(EXTRA_RAW_CONFIG)
+          ?: if (connectionMode == ConnectionMode.AETHER_ALONE) "" else return START_NOT_STICKY
         val username = intent.getStringExtra(EXTRA_USERNAME) ?: ""
         val password = intent.getStringExtra(EXTRA_PASSWORD) ?: ""
         listenAddress = intent.getStringExtra(EXTRA_LISTEN_ADDRESS) ?: "127.0.0.1"
@@ -60,7 +70,6 @@ class OpenVpnSocksService : Service() {
         socksUsername = intent.getStringExtra(EXTRA_SOCKS_USERNAME) ?: ""
         socksPassword = intent.getStringExtra(EXTRA_SOCKS_PASSWORD) ?: ""
         vpnMode = intent.getBooleanExtra(EXTRA_VPN_MODE, false)
-        aetherEnabled = intent.getBooleanExtra(EXTRA_AETHER_ENABLED, false)
 
         startEngine(profileId, profileName, rawConfig, username, password)
         return START_STICKY
@@ -99,9 +108,67 @@ class OpenVpnSocksService : Service() {
         bytesOut = 0L,
         errorMessage = null,
         aetherEnabled = aetherEnabled,
+        connectionMode = connectionMode,
         vpnModeEnabled = vpnMode,
-        stageLabel = "Connecting to OpenVPN...",
+        stageLabel = if (connectionMode == ConnectionMode.AETHER_ALONE) {
+          "Starting Aether Core..."
+        } else {
+          "Connecting to OpenVPN..."
+        },
       )
+    }
+
+    val aetherSettings: AetherSettings = ConfigRepository(this).aetherSettings.value
+
+    if (connectionMode == ConnectionMode.AETHER_ALONE) {
+      LogStore.i(
+        TAG,
+        "Starting engine in Aether Alone mode (proto=${aetherSettings.protocol}, psiphon=${aetherSettings.psiphonMode}), " +
+          "SOCKS5=$endpoint, vpnMode=$vpnMode",
+      )
+      val useAuthFrontend = socksUsername.isNotEmpty() || socksPassword.isNotEmpty()
+      val aetherBindHost = if (useAuthFrontend) "127.0.0.1" else listenAddress
+      val aetherBindPort = if (useAuthFrontend) allocateLoopbackPort() else listenPort
+
+      val manager = AetherProcessManager(this)
+      aetherManager = manager
+      manager.start(
+        settings = aetherSettings,
+        upstreamSocksPort = null,
+        bindAddress = aetherBindHost,
+        bindPort = aetherBindPort,
+        onStageUpdate = { aetherStage ->
+          EngineStateHolder.update { cur ->
+            if (cur.state == EngineState.CONNECTING) {
+              cur.copy(stageLabel = aetherStage)
+            } else {
+              cur
+            }
+          }
+        },
+        onReady = {
+          if (useAuthFrontend) {
+            val frontend = Socks5ProxyServer(
+              listenAddress = listenAddress,
+              listenPort = listenPort,
+              dialer = Socks5UpstreamDialer("127.0.0.1", aetherBindPort),
+              authUsername = socksUsername,
+              authPassword = socksPassword,
+            )
+            frontend.start()
+            authFrontendServer = frontend
+            onFinalProxyReady(tunnelIp = null, finalPort = frontend.boundPort)
+          } else {
+            onFinalProxyReady(tunnelIp = null, finalPort = listenPort)
+          }
+        },
+        onExited = { errMsg ->
+          if (errMsg != null) {
+            stopEngine(errorMessage = errMsg)
+          }
+        },
+      )
+      return
     }
 
     val parsed = OvpnParser.parse(rawConfig).getOrElse { err ->
@@ -110,8 +177,6 @@ class OpenVpnSocksService : Service() {
       stopEngine(errorMessage = msg)
       return
     }
-
-    val aetherSettings: AetherSettings = ConfigRepository(this).aetherSettings.value
 
     LogStore.i(
       TAG,
@@ -243,7 +308,7 @@ class OpenVpnSocksService : Service() {
     engine.start()
   }
 
-  private fun onFinalProxyReady(tunnelIp: String, finalPort: Int) {
+  private fun onFinalProxyReady(tunnelIp: String?, finalPort: Int) {
     if (vpnMode) {
       val dialHost = if (listenAddress == "0.0.0.0" || listenAddress == "::") "127.0.0.1" else listenAddress
       startService(
@@ -263,14 +328,19 @@ class OpenVpnSocksService : Service() {
         tunnelIp = tunnelIp,
         socksEndpoint = "$listenAddress:$finalPort",
         errorMessage = null,
-        stageLabel = if (aetherEnabled) "OpenVPN → Aether WARP" else "OpenVPN → SOCKS5",
+        connectionMode = connectionMode,
+        stageLabel = when (connectionMode) {
+          ConnectionMode.AETHER_ALONE -> "Aether Core → SOCKS5"
+          ConnectionMode.AETHER_OVER_OPENVPN -> "OpenVPN → Aether WARP"
+          ConnectionMode.OPENVPN_ONLY -> "OpenVPN → SOCKS5"
+        },
       )
     }
     val modeStr = if (vpnMode) "VPN Mode" else "Proxy Mode"
     updateNotification("Connected ($modeStr) • SOCKS5 $listenAddress:$finalPort")
     LogStore.i(
       TAG,
-      "Engine CONNECTED ($modeStr, aether=$aetherEnabled). Tunnel=$tunnelIp, SOCKS5=$listenAddress:$finalPort",
+      "Engine CONNECTED ($modeStr, mode=${connectionMode.id}). Tunnel=${tunnelIp ?: "direct"}, SOCKS5=$listenAddress:$finalPort",
     )
   }
 
@@ -402,6 +472,7 @@ class OpenVpnSocksService : Service() {
     private const val EXTRA_SOCKS_PASSWORD = "extra_socks_password"
     private const val EXTRA_VPN_MODE = "extra_vpn_mode"
     private const val EXTRA_AETHER_ENABLED = "extra_aether_enabled"
+    private const val EXTRA_CONNECTION_MODE = "extra_connection_mode"
 
     fun createStartIntent(
       context: Context,
@@ -416,6 +487,11 @@ class OpenVpnSocksService : Service() {
       socksPassword: String = "",
       vpnMode: Boolean = false,
       aetherEnabled: Boolean = false,
+      connectionMode: ConnectionMode = if (aetherEnabled) {
+        ConnectionMode.AETHER_OVER_OPENVPN
+      } else {
+        ConnectionMode.OPENVPN_ONLY
+      },
     ): Intent = Intent(context, OpenVpnSocksService::class.java).apply {
       action = ACTION_START
       putExtra(EXTRA_PROFILE_ID, profileId)
@@ -428,7 +504,8 @@ class OpenVpnSocksService : Service() {
       putExtra(EXTRA_SOCKS_USERNAME, socksUsername)
       putExtra(EXTRA_SOCKS_PASSWORD, socksPassword)
       putExtra(EXTRA_VPN_MODE, vpnMode)
-      putExtra(EXTRA_AETHER_ENABLED, aetherEnabled)
+      putExtra(EXTRA_AETHER_ENABLED, connectionMode != ConnectionMode.OPENVPN_ONLY)
+      putExtra(EXTRA_CONNECTION_MODE, connectionMode.id)
     }
 
     fun createStopIntent(context: Context): Intent =

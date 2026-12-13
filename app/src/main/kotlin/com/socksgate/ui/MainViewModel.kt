@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.socksgate.data.AetherSettings
 import com.socksgate.data.ConfigRepository
+import com.socksgate.data.ConnectionMode
 import com.socksgate.data.EngineStatus
 import com.socksgate.data.LogEntry
 import com.socksgate.data.LogStore
@@ -195,6 +196,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     checkUrlText: String,
     username: String,
     password: String,
+    silent: Boolean = false,
   ): String? {
     val trimmedAddr = address.trim()
     if (trimmedAddr.isEmpty()) {
@@ -228,8 +230,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
     repository.updateProxySettings(trimmedAddr, port, trimmedUrl, trimmedUser, password)
     EngineStateHolder.update { it.copy(socksEndpoint = "$trimmedAddr:$port") }
-    val authStatus = if (trimmedUser.isNotEmpty()) "auth=enabled ($trimmedUser)" else "auth=disabled"
-    LogStore.i("Settings", "Updated SOCKS5 listen endpoint to $trimmedAddr:$port ($authStatus), checkUrl=$trimmedUrl")
+    if (!silent) {
+      val authStatus = if (trimmedUser.isNotEmpty()) "auth=enabled ($trimmedUser)" else "auth=disabled"
+      LogStore.i("Settings", "Updated SOCKS5 listen endpoint to $trimmedAddr:$port ($authStatus), checkUrl=$trimmedUrl")
+    }
     return null
   }
 
@@ -238,15 +242,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     LogStore.i("Settings", if (enabled) "Switched to VPN Mode (device-wide)" else "Switched to Proxy Mode (chainable)")
   }
 
+  fun setConnectionMode(mode: ConnectionMode) {
+    repository.setConnectionMode(mode)
+    LogStore.i("Settings", "Connection mode set to ${mode.label}")
+  }
+
   fun setAetherEnabled(enabled: Boolean) {
     repository.setAetherEnabled(enabled)
     LogStore.i("Aether", if (enabled) "Aether Core chaining enabled" else "Aether Core chaining disabled")
   }
 
-  fun saveAetherSettings(settings: AetherSettings) {
+  fun saveAetherSettings(settings: AetherSettings, silent: Boolean = false) {
     repository.updateAetherSettings(settings)
-    LogStore.i("Aether", "Saved Aether settings (proto=${settings.protocol}, scan=${settings.scanMode}, noize=${settings.noizeProfile}, nat64=${settings.nat64}, psiphon=${settings.psiphonMode})")
-    _uiMessage.value = "Aether settings saved"
+    if (!silent) {
+      LogStore.i("Aether", "Saved Aether settings (mode=${settings.connectionMode.id}, proto=${settings.protocol}, scan=${settings.scanMode}, noize=${settings.noizeProfile}, nat64=${settings.nat64}, psiphon=${settings.psiphonMode})")
+      _uiMessage.value = "Aether settings saved"
+    }
   }
 
   fun generateWarpKeys() {
