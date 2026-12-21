@@ -2,6 +2,7 @@ package com.socksgate.ui.configs
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -33,17 +35,24 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import com.socksgate.R
 import com.socksgate.data.EngineState
 import com.socksgate.data.EngineStatus
@@ -68,12 +77,19 @@ fun OvpnConfigsScreen(
   ) -> String?,
   onEditCredentials: (OvpnProfile) -> Unit,
   onDeleteProfile: (String) -> Unit,
+  onMoveProfile: (fromIndex: Int, toIndex: Int) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var profileToDelete by remember { mutableStateOf<OvpnProfile?>(null) }
   var profileToEdit by remember { mutableStateOf<OvpnProfile?>(null) }
   val isEngineBusy = engineStatus.state == EngineState.CONNECTED ||
     engineStatus.state == EngineState.CONNECTING
+
+  val listState = rememberLazyListState()
+  val haptic = LocalHapticFeedback.current
+  val latestOnMove by rememberUpdatedState(onMoveProfile)
+  var draggedProfileId by remember { mutableStateOf<String?>(null) }
+  var dragDeltaY by remember { mutableFloatStateOf(0f) }
 
   Column(
     modifier = modifier
@@ -134,19 +150,83 @@ fun OvpnConfigsScreen(
         }
       }
     } else {
+      if (profiles.size > 1) {
+        Text(
+          text = "Hold and drag a config to reorder",
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
       LazyColumn(
-        modifier = Modifier.weight(1f),
+        state = listState,
+        modifier = Modifier
+          .weight(1f)
+          .pointerInput(Unit) {
+            detectDragGesturesAfterLongPress(
+              onDragStart = { startOffset ->
+                val hit = listState.layoutInfo.visibleItemsInfo.firstOrNull { info ->
+                  startOffset.y >= info.offset && startOffset.y <= info.offset + info.size
+                }
+                val key = hit?.key as? String
+                if (key != null) {
+                  draggedProfileId = key
+                  dragDeltaY = 0f
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                }
+              },
+              onDrag = { change, dragAmount ->
+                val activeId = draggedProfileId ?: return@detectDragGesturesAfterLongPress
+                change.consume()
+                dragDeltaY += dragAmount.y
+                val visible = listState.layoutInfo.visibleItemsInfo
+                val draggedInfo = visible.firstOrNull { it.key == activeId } ?: return@detectDragGesturesAfterLongPress
+                val draggedCenterY = draggedInfo.offset + draggedInfo.size / 2f + dragDeltaY
+                val target = visible.firstOrNull { other ->
+                  other.key != activeId &&
+                    draggedCenterY >= other.offset &&
+                    draggedCenterY <= other.offset + other.size
+                }
+                if (target != null) {
+                  latestOnMove(draggedInfo.index, target.index)
+                  dragDeltaY -= (target.offset - draggedInfo.offset)
+                }
+              },
+              onDragEnd = {
+                draggedProfileId = null
+                dragDeltaY = 0f
+              },
+              onDragCancel = {
+                draggedProfileId = null
+                dragDeltaY = 0f
+              },
+            )
+          },
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         items(profiles, key = { it.id }) { profile ->
+          val isDragging = profile.id == draggedProfileId
+          val itemModifier = if (isDragging) {
+            Modifier
+              .zIndex(1f)
+              .graphicsLayer {
+                translationY = dragDeltaY
+                scaleX = 1.02f
+                scaleY = 1.02f
+                shadowElevation = 12f
+              }
+          } else {
+            Modifier.animateItem()
+          }
           ProfileCard(
             profile = profile,
             isSelected = profile.id == selectedProfileId,
+            isDragging = isDragging,
             isEngineBusy = isEngineBusy,
             onSelect = { onSelectProfile(profile.id) },
             onEditConfig = { profileToEdit = profile },
             onEditCredentials = { onEditCredentials(profile) },
             onDelete = { profileToDelete = profile },
+            modifier = itemModifier,
           )
         }
       }
@@ -201,22 +281,28 @@ fun OvpnConfigsScreen(
 private fun ProfileCard(
   profile: OvpnProfile,
   isSelected: Boolean,
+  isDragging: Boolean,
   isEngineBusy: Boolean,
   onSelect: () -> Unit,
   onEditConfig: () -> Unit,
   onEditCredentials: () -> Unit,
   onDelete: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   Card(
-    modifier = Modifier
+    modifier = modifier
       .fillMaxWidth()
-      .clickable(enabled = !isEngineBusy, onClick = onSelect),
-    border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+      .clickable(enabled = !isEngineBusy && !isDragging, onClick = onSelect),
+    border = when {
+      isDragging -> BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+      isSelected -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+      else -> null
+    },
     colors = CardDefaults.cardColors(
-      containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.14f)
-      } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
+      containerColor = when {
+        isDragging -> MaterialTheme.colorScheme.surfaceContainerHighest
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.14f)
+        else -> MaterialTheme.colorScheme.surfaceContainerLow
       },
     ),
   ) {

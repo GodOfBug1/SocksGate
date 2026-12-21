@@ -26,6 +26,55 @@ data class ProxySettings(
   val password: String = "",
 )
 
+enum class SplitTunnelMode(val id: String, val label: String) {
+  OFF("off", "All apps (Off)"),
+  INCLUDE("include", "Include selected apps"),
+  EXCLUDE("exclude", "Exclude selected apps");
+
+  companion object {
+    fun fromId(id: String?): SplitTunnelMode =
+      entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: OFF
+  }
+}
+
+data class SplitTunnelSettings(
+  val mode: SplitTunnelMode = SplitTunnelMode.OFF,
+  val selectedPackages: Set<String> = emptySet(),
+)
+
+data class VpnAppFilter(
+  val allowedPackages: List<String>,
+  val disallowedPackages: List<String>,
+)
+
+fun resolveVpnAppFilter(settings: SplitTunnelSettings, selfPackage: String): VpnAppFilter =
+  when (settings.mode) {
+    SplitTunnelMode.OFF -> VpnAppFilter(
+      allowedPackages = emptyList(),
+      disallowedPackages = listOf(selfPackage),
+    )
+    SplitTunnelMode.EXCLUDE -> VpnAppFilter(
+      allowedPackages = emptyList(),
+      disallowedPackages = (settings.selectedPackages + selfPackage).sorted(),
+    )
+    SplitTunnelMode.INCLUDE -> {
+      val targets = (settings.selectedPackages - selfPackage).sorted()
+      if (targets.isEmpty()) {
+        VpnAppFilter(allowedPackages = emptyList(), disallowedPackages = listOf(selfPackage))
+      } else {
+        VpnAppFilter(allowedPackages = targets, disallowedPackages = emptyList())
+      }
+    }
+  }
+
+fun <T> List<T>.moved(fromIndex: Int, toIndex: Int): List<T> {
+  if (fromIndex == toIndex || fromIndex !in indices || toIndex !in indices) return this
+  val mutable = toMutableList()
+  val item = mutable.removeAt(fromIndex)
+  mutable.add(toIndex, item)
+  return mutable
+}
+
 enum class ConnectionMode(val id: String, val label: String) {
   OPENVPN_ONLY("openvpn_only", "OpenVPN only"),
   AETHER_OVER_OPENVPN("aether_over_openvpn", "Use Aether over OpenVPN"),

@@ -32,6 +32,9 @@ class ConfigRepository(context: Context) {
   private val _aetherSettings = MutableStateFlow(loadAetherSettings())
   val aetherSettings: StateFlow<AetherSettings> = _aetherSettings.asStateFlow()
 
+  private val _splitTunnelSettings = MutableStateFlow(loadSplitTunnelSettings())
+  val splitTunnelSettings: StateFlow<SplitTunnelSettings> = _splitTunnelSettings.asStateFlow()
+
   fun importConfig(displayName: String, rawContent: String): Result<OvpnProfile> {
     val parsed = OvpnParser.parse(rawContent).getOrElse { return Result.failure(it) }
     val id = UUID.randomUUID().toString()
@@ -111,6 +114,15 @@ class ConfigRepository(context: Context) {
   fun selectProfile(profileId: String?) {
     _selectedProfileId.value = profileId
     prefs.edit().putString(KEY_SELECTED_PROFILE_ID, profileId).apply()
+  }
+
+  fun moveProfile(fromIndex: Int, toIndex: Int) {
+    val current = _profiles.value
+    val updated = current.moved(fromIndex, toIndex)
+    if (updated !== current) {
+      _profiles.value = updated
+      saveProfiles(updated)
+    }
   }
 
   fun deleteProfile(profileId: String) {
@@ -269,6 +281,32 @@ class ConfigRepository(context: Context) {
     setConnectionMode(if (enabled) ConnectionMode.AETHER_OVER_OPENVPN else ConnectionMode.OPENVPN_ONLY)
   }
 
+  fun setSplitTunnelMode(mode: SplitTunnelMode) {
+    val updated = _splitTunnelSettings.value.copy(mode = mode)
+    _splitTunnelSettings.value = updated
+    saveSplitTunnelSettings(updated)
+  }
+
+  fun toggleSplitTunnelPackage(packageName: String) {
+    val clean = packageName.trim()
+    if (clean.isEmpty()) return
+    val current = _splitTunnelSettings.value
+    val nextSet = if (current.selectedPackages.contains(clean)) {
+      current.selectedPackages - clean
+    } else {
+      current.selectedPackages + clean
+    }
+    val updated = current.copy(selectedPackages = nextSet)
+    _splitTunnelSettings.value = updated
+    saveSplitTunnelSettings(updated)
+  }
+
+  fun clearSplitTunnelPackages() {
+    val updated = _splitTunnelSettings.value.copy(selectedPackages = emptySet())
+    _splitTunnelSettings.value = updated
+    saveSplitTunnelSettings(updated)
+  }
+
   private fun loadProfiles(): List<OvpnProfile> {
     val raw = prefs.getString(KEY_PROFILES_JSON, null) ?: return emptyList()
     return runCatching {
@@ -420,6 +458,33 @@ class ConfigRepository(context: Context) {
     prefs.edit().putString(KEY_AETHER_JSON, obj.toString()).apply()
   }
 
+  private fun loadSplitTunnelSettings(): SplitTunnelSettings {
+    val raw = prefs.getString(KEY_SPLIT_TUNNEL_JSON, null) ?: return SplitTunnelSettings()
+    return runCatching {
+      val obj = JSONObject(raw)
+      val mode = SplitTunnelMode.fromId(obj.optString("mode", "off"))
+      val pkgsArray = obj.optJSONArray("packages")
+      val pkgs = buildSet {
+        if (pkgsArray != null) {
+          for (i in 0 until pkgsArray.length()) {
+            val p = pkgsArray.optString(i, "").trim()
+            if (p.isNotEmpty()) add(p)
+          }
+        }
+      }
+      SplitTunnelSettings(mode = mode, selectedPackages = pkgs)
+    }.getOrDefault(SplitTunnelSettings())
+  }
+
+  private fun saveSplitTunnelSettings(s: SplitTunnelSettings) {
+    val arr = JSONArray()
+    s.selectedPackages.sorted().forEach { arr.put(it) }
+    val obj = JSONObject()
+      .put("mode", s.mode.id)
+      .put("packages", arr)
+    prefs.edit().putString(KEY_SPLIT_TUNNEL_JSON, obj.toString()).apply()
+  }
+
   companion object {
     private const val PREFS_NAME = "ovpn_socks_prefs"
     private const val KEY_PROFILES_JSON = "profiles_json"
@@ -431,6 +496,7 @@ class ConfigRepository(context: Context) {
     private const val KEY_SOCKS_USERNAME = "socks_username"
     private const val KEY_SOCKS_PASSWORD = "socks_password"
     private const val KEY_AETHER_JSON = "aether_settings_json"
+    private const val KEY_SPLIT_TUNNEL_JSON = "split_tunnel_settings_json"
     private const val DEFAULT_CHECK_URL = "https://cp.cloudflare.com"
   }
 }

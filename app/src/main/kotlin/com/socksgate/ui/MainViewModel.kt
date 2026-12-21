@@ -13,6 +13,8 @@ import com.socksgate.data.LogEntry
 import com.socksgate.data.LogStore
 import com.socksgate.data.OvpnProfile
 import com.socksgate.data.ProxySettings
+import com.socksgate.data.SplitTunnelMode
+import com.socksgate.data.SplitTunnelSettings
 import com.socksgate.data.WarpKeyGenerator
 import com.socksgate.vpn.AetherProcessManager
 import com.socksgate.vpn.ConnectionCheckResult
@@ -42,6 +44,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   val selectedProfileId: StateFlow<String?> = repository.selectedProfileId
   val proxySettings: StateFlow<ProxySettings> = repository.proxySettings
   val aetherSettings: StateFlow<AetherSettings> = repository.aetherSettings
+  val splitTunnelSettings: StateFlow<SplitTunnelSettings> = repository.splitTunnelSettings
   val engineStatus: StateFlow<EngineStatus> = EngineStateHolder.status
   val logs: StateFlow<List<LogEntry>> = LogStore.logs
 
@@ -142,6 +145,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
   fun selectProfile(profileId: String) {
     repository.selectProfile(profileId)
+  }
+
+  fun moveProfile(fromIndex: Int, toIndex: Int) {
+    repository.moveProfile(fromIndex, toIndex)
   }
 
   fun deleteProfile(profileId: String) {
@@ -245,6 +252,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
   fun setConnectionMode(mode: ConnectionMode) {
     repository.setConnectionMode(mode)
     LogStore.i("Settings", "Connection mode set to ${mode.label}")
+  }
+
+  fun setSplitTunnelMode(mode: SplitTunnelMode) {
+    repository.setSplitTunnelMode(mode)
+    LogStore.i("SplitTunnel", "Split tunneling mode set to ${mode.label}")
+  }
+
+  fun toggleSplitTunnelPackage(packageName: String) {
+    repository.toggleSplitTunnelPackage(packageName)
+  }
+
+  fun clearSplitTunnelPackages() {
+    repository.clearSplitTunnelPackages()
+    LogStore.i("SplitTunnel", "Cleared selected split tunneling apps")
   }
 
   fun setAetherEnabled(enabled: Boolean) {
