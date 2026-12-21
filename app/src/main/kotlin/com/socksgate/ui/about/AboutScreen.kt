@@ -102,7 +102,7 @@ fun AboutScreen(
         context.packageManager.getPackageInfo(context.packageName, 0)
       }
     }.getOrNull()
-    val name = pkgInfo?.versionName ?: "1.0.3"
+    val name = pkgInfo?.versionName ?: "1.0.5"
     "Version $name"
   }
 

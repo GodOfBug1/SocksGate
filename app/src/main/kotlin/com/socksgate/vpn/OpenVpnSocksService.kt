@@ -311,6 +311,7 @@ class OpenVpnSocksService : Service() {
   private fun onFinalProxyReady(tunnelIp: String?, finalPort: Int) {
     if (vpnMode) {
       val dialHost = if (listenAddress == "0.0.0.0" || listenAddress == "::") "127.0.0.1" else listenAddress
+      val splitSettings = ConfigRepository(this).splitTunnelSettings.value
       startService(
         TunnelVpnService.createStartIntent(
           context = this,
@@ -318,6 +319,8 @@ class OpenVpnSocksService : Service() {
           socksPort = finalPort,
           socksUsername = socksUsername,
           socksPassword = socksPassword,
+          splitMode = splitSettings.mode,
+          splitPackages = splitSettings.selectedPackages,
         )
       )
       vpnServiceStarted = true

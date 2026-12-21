@@ -11,6 +11,9 @@ import android.os.Build
 import android.os.ParcelFileDescriptor
 import com.socksgate.R
 import com.socksgate.data.LogStore
+import com.socksgate.data.SplitTunnelMode
+import com.socksgate.data.SplitTunnelSettings
+import com.socksgate.data.resolveVpnAppFilter
 import java.io.FileInputStream
 import java.io.FileOutputStream
 
@@ -40,7 +43,9 @@ class TunnelVpnService : VpnService() {
         val socksPort = intent.getIntExtra(EXTRA_SOCKS_PORT, 10810)
         val socksUsername = intent.getStringExtra(EXTRA_SOCKS_USERNAME) ?: ""
         val socksPassword = intent.getStringExtra(EXTRA_SOCKS_PASSWORD) ?: ""
-        startTunnel(socksHost, socksPort, socksUsername, socksPassword)
+        val splitMode = SplitTunnelMode.fromId(intent.getStringExtra(EXTRA_SPLIT_MODE))
+        val splitPackages = intent.getStringArrayListExtra(EXTRA_SPLIT_PACKAGES)?.toSet() ?: emptySet()
+        startTunnel(socksHost, socksPort, socksUsername, socksPassword, splitMode, splitPackages)
         return START_STICKY
       }
       else -> return START_NOT_STICKY
@@ -63,6 +68,8 @@ class TunnelVpnService : VpnService() {
     socksPort: Int,
     socksUsername: String,
     socksPassword: String,
+    splitMode: SplitTunnelMode,
+    splitPackages: Set<String>,
   ) {
     stopResources()
     val notification = buildNotification("Device VPN active via $socksHost:$socksPort")
@@ -72,14 +79,47 @@ class TunnelVpnService : VpnService() {
       startForeground(NOTIFICATION_ID, notification)
     }
 
-    val pfd = Builder()
+    val builder = Builder()
       .setSession("SocksGate VPN")
       .setMtu(1400)
       .addAddress("10.233.0.1", 24)
       .addRoute("0.0.0.0", 0)
       .addDnsServer("1.1.1.1")
-      .addDisallowedApplication(packageName)
-      .establish()
+
+    val filter = resolveVpnAppFilter(
+      settings = SplitTunnelSettings(mode = splitMode, selectedPackages = splitPackages),
+      selfPackage = packageName,
+    )
+    if (filter.allowedPackages.isNotEmpty()) {
+      var appliedCount = 0
+      for (pkg in filter.allowedPackages) {
+        runCatching {
+          builder.addAllowedApplication(pkg)
+          appliedCount++
+        }
+      }
+      if (appliedCount == 0) {
+        LogStore.w(TAG, "No selected split-tunnel apps could be applied; routing all apps except self")
+        runCatching { builder.addDisallowedApplication(packageName) }
+      } else {
+        LogStore.i(TAG, "Split tunneling INCLUDE active for $appliedCount app(s)")
+      }
+    } else {
+      var excludedCount = 0
+      for (pkg in filter.disallowedPackages) {
+        runCatching {
+          builder.addDisallowedApplication(pkg)
+          if (pkg != packageName) excludedCount++
+        }
+      }
+      if (splitMode == SplitTunnelMode.EXCLUDE && excludedCount > 0) {
+        LogStore.i(TAG, "Split tunneling EXCLUDE active for $excludedCount app(s)")
+      } else if (splitMode == SplitTunnelMode.INCLUDE) {
+        LogStore.w(TAG, "Split tunneling INCLUDE has no apps selected; routing all apps except self")
+      }
+    }
+
+    val pfd = builder.establish()
 
     if (pfd == null) {
       LogStore.e(TAG, "VpnService.Builder.establish() returned null")
@@ -153,6 +193,8 @@ class TunnelVpnService : VpnService() {
     private const val EXTRA_SOCKS_PORT = "extra_socks_port"
     private const val EXTRA_SOCKS_USERNAME = "extra_socks_username"
     private const val EXTRA_SOCKS_PASSWORD = "extra_socks_password"
+    private const val EXTRA_SPLIT_MODE = "extra_split_mode"
+    private const val EXTRA_SPLIT_PACKAGES = "extra_split_packages"
 
     fun createStartIntent(
       context: Context,
@@ -160,6 +202,8 @@ class TunnelVpnService : VpnService() {
       socksPort: Int,
       socksUsername: String = "",
       socksPassword: String = "",
+      splitMode: SplitTunnelMode = SplitTunnelMode.OFF,
+      splitPackages: Set<String> = emptySet(),
     ): Intent =
       Intent(context, TunnelVpnService::class.java).apply {
         action = ACTION_START
@@ -167,6 +211,8 @@ class TunnelVpnService : VpnService() {
         putExtra(EXTRA_SOCKS_PORT, socksPort)
         putExtra(EXTRA_SOCKS_USERNAME, socksUsername)
         putExtra(EXTRA_SOCKS_PASSWORD, socksPassword)
+        putExtra(EXTRA_SPLIT_MODE, splitMode.id)
+        putStringArrayListExtra(EXTRA_SPLIT_PACKAGES, ArrayList(splitPackages))
       }
 
     fun createStopIntent(context: Context): Intent =

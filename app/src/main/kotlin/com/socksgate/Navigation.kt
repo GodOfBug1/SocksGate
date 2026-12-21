@@ -63,6 +63,7 @@ import com.socksgate.ui.logs.LogsScreen
 import com.socksgate.ui.main.CredentialsDialog
 import com.socksgate.ui.main.HomeScreen
 import com.socksgate.ui.settings.SettingsScreen
+import com.socksgate.ui.splittunnel.SplitTunnelingScreen
 import com.socksgate.vpn.OpenVpnSocksService
 import kotlinx.coroutines.launch
 
@@ -71,6 +72,7 @@ enum class AppDestination(val title: String, val iconRes: Int) {
   OVPN_CONFIGS("OpenVPN Configs", R.drawable.ic_configs),
   AETHER("Aether Settings", R.drawable.ic_vpn),
   SETTINGS("Settings", R.drawable.ic_settings),
+  SPLIT_TUNNELING("Split Tunneling", R.drawable.ic_split_tunnel),
   ABOUT("About", R.drawable.ic_info),
   LOGS("Logs", R.drawable.ic_logs),
 }
@@ -91,6 +93,7 @@ fun MainNavigation(
   val selectedProfileId by viewModel.selectedProfileId.collectAsStateWithLifecycle()
   val proxySettings by viewModel.proxySettings.collectAsStateWithLifecycle()
   val aetherSettings by viewModel.aetherSettings.collectAsStateWithLifecycle()
+  val splitTunnelSettings by viewModel.splitTunnelSettings.collectAsStateWithLifecycle()
   val engineStatus by viewModel.engineStatus.collectAsStateWithLifecycle()
   val logs by viewModel.logs.collectAsStateWithLifecycle()
   val pendingPrompt by viewModel.pendingCredentialPrompt.collectAsStateWithLifecycle()
@@ -263,6 +266,7 @@ fun MainNavigation(
           AppDestination.OVPN_CONFIGS,
           AppDestination.AETHER,
           AppDestination.SETTINGS,
+          AppDestination.SPLIT_TUNNELING,
           AppDestination.ABOUT,
         ).forEach { destination ->
           NavigationDrawerItem(
@@ -388,6 +392,7 @@ fun MainNavigation(
             onEditConfig = viewModel::editProfileConfig,
             onEditCredentials = { profile -> viewModel.openCredentialsEditor(profile) },
             onDeleteProfile = viewModel::deleteProfile,
+            onMoveProfile = viewModel::moveProfile,
             modifier = contentModifier,
           )
         }
@@ -419,6 +424,20 @@ fun MainNavigation(
             onAutoSaveProxySettings = { addr, port, url, usr, pwd ->
               viewModel.saveProxySettings(addr, port, url, usr, pwd, silent = true)
             },
+            modifier = contentModifier,
+          )
+        }
+        AppDestination.SPLIT_TUNNELING -> {
+          val isRunning = engineStatus.state == EngineState.CONNECTED ||
+            engineStatus.state == EngineState.CONNECTING
+          SplitTunnelingScreen(
+            splitSettings = splitTunnelSettings,
+            vpnModeEnabled = proxySettings.vpnMode,
+            isEngineRunning = isRunning,
+            onSelectMode = viewModel::setSplitTunnelMode,
+            onTogglePackage = viewModel::toggleSplitTunnelPackage,
+            onClearSelection = viewModel::clearSplitTunnelPackages,
+            onOpenSettingsClick = { currentDestination = AppDestination.SETTINGS },
             modifier = contentModifier,
           )
         }
