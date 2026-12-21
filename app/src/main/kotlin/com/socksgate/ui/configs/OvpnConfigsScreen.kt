@@ -150,13 +150,6 @@ fun OvpnConfigsScreen(
         }
       }
     } else {
-      if (profiles.size > 1) {
-        Text(
-          text = "Hold and drag a config to reorder",
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-      }
       LazyColumn(
         state = listState,
         modifier = Modifier
